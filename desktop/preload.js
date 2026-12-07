@@ -5,7 +5,7 @@ const invoke = (channel, ...args) => ipcRenderer.invoke(channel, ...args);
 const api = {
   isDesktop: true,
   platform: process.platform,
-  version: '2.1.0',
+  version: '2.1.1',
 
   // Session + API (used by the native app UI in app/index.html).
   // The main process only honours these from file:// pages — portal pages

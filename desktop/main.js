@@ -63,12 +63,12 @@ function watchBounds(win, file) {
 
 /* -------------------------------- settings ------------------------------- */
 
-let settings = { theme: 'system', touchId: false };
+let settings = { theme: 'light', touchId: false };
 
 function loadSettings() {
   try {
     const s = JSON.parse(fs.readFileSync(settingsFile(), 'utf8'));
-    if (s && ['system', 'light', 'dark'].includes(s.theme)) settings.theme = s.theme;
+    if (s && ['light', 'dark'].includes(s.theme)) settings.theme = s.theme;
     if (s && typeof s.touchId === 'boolean') settings.touchId = s.touchId;
   } catch (_) { /* defaults */ }
 }
@@ -99,7 +99,7 @@ function broadcastTheme() {
 }
 
 function setTheme(theme) {
-  if (!['system', 'light', 'dark'].includes(theme)) return;
+  if (!['light', 'dark'].includes(theme)) return;
   settings.theme = theme;
   saveSettings();
   nativeTheme.themeSource = theme;
@@ -648,7 +648,6 @@ function buildMenu() {
         {
           label: 'Appearance',
           submenu: [
-            { label: 'System', type: 'radio', checked: settings.theme === 'system', click: () => setTheme('system') },
             { label: 'Light', type: 'radio', checked: settings.theme === 'light', click: () => setTheme('light') },
             { label: 'Dark', type: 'radio', checked: settings.theme === 'dark', click: () => setTheme('dark') },
           ],

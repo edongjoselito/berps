@@ -551,7 +551,6 @@
     { t: 'Mark all notifications read', icon: 'bell', run: function () { menuAction('mark-read'); } },
     { t: 'Refresh this view', icon: 'refresh', hint: '⌘R', run: function () { menuAction('refresh'); } },
     { t: 'Toggle sidebar', icon: 'back', run: function () { menuAction('toggle-sidebar'); } },
-    { t: 'Appearance: System', icon: 'at', run: function () { B.setTheme('system'); } },
     { t: 'Appearance: Light', icon: 'at', run: function () { B.setTheme('light'); } },
     { t: 'Appearance: Dark', icon: 'at', run: function () { B.setTheme('dark'); } },
     { t: 'Sign out…', icon: 'logout', run: function () { go('#/settings'); } },
