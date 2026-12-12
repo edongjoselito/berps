@@ -18,6 +18,7 @@ $cases = array(
     array('2024-02-29', 'yearly', 'previous', '2023-03-01', '2024-02-29'),
     array('2026-10-01', 'weekly', 'previous', '2026-09-25', '2026-10-01'),
     array('2026-10-01', 'daily', 'previous', '2026-10-01', '2026-10-01'),
+    array('2026-12-31', 'quarterly', 'previous', '2026-10-01', '2026-12-31'),
 );
 foreach ($cases as $case) {
     list($due, $frequency, $timing, $start, $end) = $case;
@@ -37,4 +38,4 @@ if (invoice_service_coverage('2026-10-01', 'none') !== null) {
 if (invoice_service_coverage_label('2026-10-01', 'monthly', 'previous') !== 'From Sep 02, 2026 To Oct 01, 2026') {
     throw new RuntimeException('Unexpected coverage label.');
 }
-echo "Passed 21 coverage checks.\n";
+echo "Passed 22 coverage checks.\n";

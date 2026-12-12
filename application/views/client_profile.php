@@ -17,9 +17,21 @@ $facebookLink = trim((string) ($clientData->facebook_link ?? ''));
 $notes = trim((string) ($clientData->notes ?? ''));
 $clientStatus = trim((string) ($clientData->ClientStat ?? ''));
 
+$this->load->helper('invoice_coverage');
+
 if (!function_exists('invoiceCoverageLabel')) {
     function invoiceCoverageLabel($invoiceRow)
     {
+        $frequency = trim((string) ($invoiceRow->recurringFrequency ?? 'none'));
+        $scheduleRaw = trim((string) ($invoiceRow->recurringScheduleDate ?? ''));
+        if ($frequency !== 'none' && $scheduleRaw !== '' && $scheduleRaw !== '0000-00-00') {
+            return invoice_service_coverage_label(
+                $scheduleRaw,
+                $frequency,
+                (string) ($invoiceRow->coverageOption ?? 'coming')
+            );
+        }
+
         $startRaw = trim((string) ($invoiceRow->TransDate ?? ''));
         $endRaw = trim((string) ($invoiceRow->invoiceExpirationDate ?? ''));
 

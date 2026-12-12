@@ -64,55 +64,7 @@
                          </div>
 
                          <?php
-                         // Helper function to calculate covered period for recurring invoices
-                         function getCoveredMonths($invoice)
-                         {
-                              $frequency = $invoice->recurringFrequency ?? 'none';
-                              $scheduleDate = $invoice->recurringScheduleDate ?? '';
-
-                              if ($frequency === 'none' || empty($scheduleDate)) {
-                                   return '';
-                              }
-
-                              $startDate = new DateTime($scheduleDate);
-                              $endDate = clone $startDate;
-
-                              // Calculate the covered period based on frequency
-                              switch ($frequency) {
-                                   case 'daily':
-                                        // Daily: just the single day (schedule date)
-                                        $endDate = $startDate;
-                                        break;
-
-                                   case 'weekly':
-                                        // Weekly: 7 days from schedule date
-                                        $endDate->modify('+6 days');
-                                        break;
-
-                                   case 'monthly':
-                                        // Monthly: from schedule date to schedule date + 1 month - 1 day
-                                        $endDate->modify('+1 month');
-                                        $endDate->modify('-1 day');
-                                        break;
-
-                                   case 'quarterly':
-                                        // Quarterly: from schedule date to schedule date + 3 months - 1 day
-                                        $endDate->modify('+3 months');
-                                        $endDate->modify('-1 day');
-                                        break;
-
-                                   case 'yearly':
-                                        // Yearly: from schedule date to schedule date + 1 year - 1 day
-                                        $endDate->modify('+1 year');
-                                        $endDate->modify('-1 day');
-                                        break;
-
-                                   default:
-                                        return '';
-                              }
-
-                              return 'From ' . date('M d, Y', $startDate->getTimestamp()) . ' To ' . date('M d, Y', $endDate->getTimestamp());
-                         }
+                         $this->load->helper('invoice_coverage');
 
                          // Safely calculate next invoice number, handling non-numeric formats
                          $nextInvoiceNo = 100001;
@@ -322,7 +274,11 @@
                                                                                           · Schedule <?= date('M d, Y', strtotime($row->recurringScheduleDate)); ?>
                                                                                      <?php endif; ?>
                                                                                      <?php
-                                                                                     $coveredMonths = getCoveredMonths($row);
+                                                                                     $coveredMonths = invoice_service_coverage_label(
+                                                                                          (string) ($row->recurringScheduleDate ?? ''),
+                                                                                          (string) ($row->recurringFrequency ?? 'none'),
+                                                                                          (string) ($row->coverageOption ?? 'coming')
+                                                                                     );
                                                                                      if (!empty($coveredMonths)): ?>
                                                                                           · Covers <?= htmlspecialchars($coveredMonths, ENT_QUOTES, 'UTF-8'); ?>
                                                                                      <?php endif; ?>
