@@ -50,5 +50,5 @@
     <script src="https://unpkg.com/@phosphor-icons/web"></script>
     <script src="<?= base_url(); ?>assets/js/berps-ui.js?v=20260722-7" defer></script>
     <script src="<?= base_url(); ?>assets/js/account-modals.js?v=20260722-2" defer></script>
-    <script src="<?= base_url('assets/js/pwa.js?v=1'); ?>" defer></script>
+    <script src="<?= base_url('assets/js/pwa.js?v=2'); ?>" defer></script>
 </head>

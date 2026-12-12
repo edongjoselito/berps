@@ -19,7 +19,7 @@ $attachment_name = trim((string) ($article->attachment_name ?? ''));
     <link rel="stylesheet" href="<?= base_url('assets/css/bootstrap.min.css'); ?>">
     <link rel="stylesheet" href="<?= base_url('assets/css/icons.min.css'); ?>">
     <link rel="stylesheet" href="<?= base_url('assets/css/app.min.css'); ?>">
-    <script src="<?= base_url('assets/js/pwa.js?v=1'); ?>" defer></script>
+    <script src="<?= base_url('assets/js/pwa.js?v=2'); ?>" defer></script>
     <style>
         body {
             background-color: #f8f9fa;

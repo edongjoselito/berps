@@ -19,7 +19,7 @@
     <link rel="stylesheet" href="<?= base_url('assets/css/fonts.css'); ?>">
     <link rel="stylesheet" href="<?= base_url('assets/css/berps-design-system.css'); ?>?v=20260722-5">
     <link rel="stylesheet" href="<?= base_url('assets/plugins/fontawesome-free/css/all.min.css'); ?>">
-    <script src="<?= base_url('assets/js/pwa.js?v=1'); ?>" defer></script>
+    <script src="<?= base_url('assets/js/pwa.js?v=2'); ?>" defer></script>
 
     <style>
         :root {
