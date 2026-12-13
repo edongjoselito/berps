@@ -113,9 +113,12 @@ class Login extends CI_Controller
         $user = $this->Login_model->get_user_by_username($username);
 
         if ($user && password_verify($password, $user->password)) {
-            // Check account status only for new signups (those with confirmation_token)
-            if (isset($user->confirmation_token) && !empty($user->confirmation_token) && isset($user->acctStat) && $user->acctStat !== 'Active') {
-                $this->session->set_flashdata('msg', 'Your account is not yet confirmed. Please check your email and confirm your account before logging in.');
+            $accountStatus = strtolower(trim((string) ($user->acctStat ?? 'active')));
+            if ($accountStatus !== '' && $accountStatus !== 'active') {
+                $message = $accountStatus === 'pending'
+                    ? 'Your account is not yet confirmed. Please check your email and confirm your account before logging in.'
+                    : 'Your account is currently inactive. Please contact the BERPS administrator.';
+                $this->session->set_flashdata('msg', $message);
                 redirect('Login/login');
                 return;
             }
@@ -313,6 +316,7 @@ class Login extends CI_Controller
     {
         // Ensure confirmation token columns exist
         $this->_ensure_confirmation_columns();
+        $this->_ensure_signup_account_schema();
 
         // Validate reCAPTCHA if enabled
         if ($this->db->table_exists('recaptcha_settings')) {
@@ -355,24 +359,14 @@ class Login extends CI_Controller
             }
         }
 
-        $accountType = trim((string) $this->input->post('accountType'));
-        $compName = trim((string) $this->input->post('compName'));
-        $compAddress = trim((string) $this->input->post('compAddress'));
-        $compTin = trim((string) $this->input->post('compTin'));
-        $proprietor = trim((string) $this->input->post('proprietor'));
-        $compType = trim((string) $this->input->post('compType'));
-        $businessLines = trim((string) $this->input->post('businessLines'));
         $email = trim((string) $this->input->post('email'));
         $password = trim((string) $this->input->post('password'));
         $fName = trim((string) $this->input->post('fName'));
         $lName = trim((string) $this->input->post('lName'));
-        $package = trim((string) $this->input->post('package'));
+        $package = '2';
 
         // Use email as username
         $username = $email;
-
-        // Force company account type
-        $accountType = 'company';
 
         // Email validation
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -382,8 +376,6 @@ class Login extends CI_Controller
             return;
         }
 
-        // Validation - company fields are now hidden, so no validation needed
-
         if ($email === '' || $password === '' || $fName === '' || $lName === '') {
             $this->session->set_flashdata('signup_error', 'Please fill in all required fields.');
             $this->session->set_flashdata('form_data', $this->input->post(NULL, TRUE));
@@ -391,8 +383,12 @@ class Login extends CI_Controller
             return;
         }
 
-        // Force package to 2
-        $package = '2';
+        if (strlen($password) < 8) {
+            $this->session->set_flashdata('signup_error', 'Password must be at least 8 characters long.');
+            $this->session->set_flashdata('form_data', $this->input->post(NULL, TRUE));
+            redirect('Login/signup_page');
+            return;
+        }
 
         // Check if email already exists
         $existingEmail = $this->db->where('email', $email)->get('users')->row();
@@ -403,37 +399,36 @@ class Login extends CI_Controller
             return;
         }
 
-        // Force settingsID to 6
-        $settingsID = 6;
-
-        // Update pos_settings if it exists
-        $existingSettings = $this->db->where('settingsID', $settingsID)->get('pos_settings')->row();
-        if ($existingSettings) {
-            $settingsData = array(
-                'CompName' => $compName,
-                'CompAddress' => $compAddress,
-                'CompTin' => $compTin,
-                'Proprietor' => $proprietor,
-                'CompType' => $compType,
-                'BusinessLines' => $businessLines,
-            );
-
-            // Add package_id and package_ids if columns exist
-            if ($this->db->field_exists('package_id', 'pos_settings')) {
-                $settingsData['package_id'] = (int) $package;
-            }
-
-            if ($this->db->field_exists('package_ids', 'pos_settings')) {
-                $settingsData['package_ids'] = (string) $package;
-            }
-
-            $this->db->where('settingsID', $settingsID);
-            $this->db->update('pos_settings', $settingsData);
-        }
-
         // Generate confirmation token
         $confirmationToken = bin2hex(random_bytes(32));
         $tokenExpiry = date('Y-m-d H:i:s', strtotime('+24 hours'));
+
+        $workspaceName = trim($fName . ' ' . $lName);
+        $settingsData = array(
+            'settingsID' => $this->_next_signup_settings_id(),
+            'CompName' => $workspaceName . ' - Individual',
+            'BusinessName' => $workspaceName,
+            'CompEmail' => $email,
+            'account_type' => 'individual',
+            'package_id' => (int) $package,
+            'package_ids' => (string) $package,
+        );
+
+        if ($this->db->field_exists('created_at', 'pos_settings')) {
+            $settingsData['created_at'] = date('Y-m-d H:i:s');
+        }
+
+        $this->db->trans_begin();
+        $settingsCreated = $this->db->insert('pos_settings', $settingsData);
+        $settingsID = (int) $settingsData['settingsID'];
+
+        if (!$settingsCreated || $settingsID <= 0) {
+            $this->db->trans_rollback();
+            $this->session->set_flashdata('signup_error', 'Failed to create your individual workspace. Please try again.');
+            $this->session->set_flashdata('form_data', $this->input->post(NULL, TRUE));
+            redirect('Login/signup_page');
+            return;
+        }
 
         // Insert into users table
         $userData = array(
@@ -445,6 +440,7 @@ class Login extends CI_Controller
             'position' => 'Admin',
             'acctStat' => 'Pending',
             'settingsID' => $settingsID,
+            'account_type' => 'individual',
             'confirmation_token' => $confirmationToken,
             'confirmation_token_expiry' => $tokenExpiry,
         );
@@ -458,14 +454,24 @@ class Login extends CI_Controller
         $userID = $this->db->insert_id();
 
         if (!$userID) {
-            // Rollback settings insert if user insert fails
-            $this->db->where('settingsID', $settingsID);
-            $this->db->delete('pos_settings');
+            $this->db->trans_rollback();
             $this->session->set_flashdata('signup_error', 'Failed to create user account. Please try again.');
             $this->session->set_flashdata('form_data', $this->input->post(NULL, TRUE));
             redirect('Login/signup_page');
             return;
         }
+
+        $this->_applyPackageFeatures($settingsID, $package);
+
+        if (!$this->db->trans_status()) {
+            $this->db->trans_rollback();
+            $this->session->set_flashdata('signup_error', 'Failed to finish creating your account. Please try again.');
+            $this->session->set_flashdata('form_data', $this->input->post(NULL, TRUE));
+            redirect('Login/signup_page');
+            return;
+        }
+
+        $this->db->trans_commit();
 
         // Send confirmation email
         $emailSent = $this->sendConfirmationEmail($email, $username, $confirmationToken);
@@ -500,6 +506,50 @@ class Login extends CI_Controller
         if (!$this->db->field_exists('confirmation_token_expiry', 'users')) {
             $this->db->query("ALTER TABLE users ADD COLUMN confirmation_token_expiry DATETIME NULL");
         }
+    }
+
+    private function _ensure_signup_account_schema()
+    {
+        if (!$this->db->field_exists('account_type', 'users')) {
+            $this->db->query("ALTER TABLE `users` ADD COLUMN `account_type` varchar(20) NOT NULL DEFAULT 'company' AFTER `settingsID`");
+        }
+
+        $columns = array(
+            'BusinessName' => "ALTER TABLE `pos_settings` ADD COLUMN `BusinessName` varchar(150) DEFAULT NULL AFTER `CompName`",
+            'CompEmail' => "ALTER TABLE `pos_settings` ADD COLUMN `CompEmail` varchar(100) DEFAULT NULL AFTER `CompAddress`",
+            'account_type' => "ALTER TABLE `pos_settings` ADD COLUMN `account_type` varchar(20) NOT NULL DEFAULT 'company' AFTER `settingsID`",
+            'package_id' => "ALTER TABLE `pos_settings` ADD COLUMN `package_id` tinyint(3) unsigned DEFAULT NULL",
+            'package_ids' => "ALTER TABLE `pos_settings` ADD COLUMN `package_ids` varchar(255) DEFAULT NULL AFTER `package_id`",
+        );
+
+        foreach ($columns as $column => $sql) {
+            if (!$this->db->field_exists($column, 'pos_settings')) {
+                $this->db->query($sql);
+            }
+        }
+    }
+
+    private function _next_signup_settings_id()
+    {
+        $maxSettingsID = 0;
+        $tables = $this->db->query("
+            SELECT TABLE_NAME
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND COLUMN_NAME = 'settingsID'
+        ")->result();
+
+        foreach ($tables as $table) {
+            $tableName = (string) ($table->TABLE_NAME ?? '');
+            if ($tableName === '') {
+                continue;
+            }
+
+            $row = $this->db->select_max('settingsID', 'max_settings_id')->get($tableName)->row();
+            $maxSettingsID = max($maxSettingsID, (int) ($row->max_settings_id ?? 0));
+        }
+
+        return $maxSettingsID + 1;
     }
 
     private function _applyPackageFeatures($settingsID, $packageId)

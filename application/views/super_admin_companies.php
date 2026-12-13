@@ -239,7 +239,7 @@ if (!isset($billingModes['company'])) {
     </div>
 
     <div class="modal fade" id="companyModal" tabindex="-1">
-        <div class="modal-dialog">
+        <div class="modal-dialog modal-lg">
             <div class="modal-content">
                 <div class="modal-header">
                     <div>
@@ -296,6 +296,45 @@ if (!isset($billingModes['company'])) {
                                 </div>
                             </div>
                         </div>
+                        <div id="companyAdminFields" class="mt-4 pt-3 border-top">
+                            <div class="mb-3">
+                                <h6 class="font-weight-bold mb-1">First Company Administrator</h6>
+                                <p class="text-muted mb-0">This login is created together with the company. The company administrator can add the rest of the company users afterward.</p>
+                            </div>
+                            <div class="row">
+                                <div class="col-md-6">
+                                    <div class="form-group mb-3">
+                                        <label class="font-weight-bold">First Name *</label>
+                                        <input type="text" class="form-control company-admin-required" name="admin_fName" id="adminFirstName">
+                                    </div>
+                                </div>
+                                <div class="col-md-6">
+                                    <div class="form-group mb-3">
+                                        <label class="font-weight-bold">Last Name *</label>
+                                        <input type="text" class="form-control company-admin-required" name="admin_lName" id="adminLastName">
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="form-group mb-3">
+                                <label class="font-weight-bold">Administrator Email *</label>
+                                <input type="email" class="form-control company-admin-required" name="admin_email" id="adminEmail" autocomplete="off">
+                                <small class="form-text text-muted">The email is also used as the administrator username.</small>
+                            </div>
+                            <div class="row">
+                                <div class="col-md-6">
+                                    <div class="form-group mb-3 mb-md-0">
+                                        <label class="font-weight-bold">Temporary Password *</label>
+                                        <input type="password" class="form-control company-admin-required" name="admin_password" id="adminPassword" minlength="8" autocomplete="new-password">
+                                    </div>
+                                </div>
+                                <div class="col-md-6">
+                                    <div class="form-group mb-0">
+                                        <label class="font-weight-bold">Confirm Password *</label>
+                                        <input type="password" class="form-control company-admin-required" name="admin_password_confirm" id="adminPasswordConfirm" minlength="8" autocomplete="new-password">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
                         <input type="hidden" name="settingsID" id="settingsID">
                     </form>
                 </div>
@@ -337,6 +376,16 @@ if (!isset($billingModes['company'])) {
             const $billingMode = $('#billingMode');
             const $monthlyRate = $('#monthlyRate');
             const $monthlyRateHelp = $('#monthlyRateHelp');
+            const $companyAdminFields = $('#companyAdminFields');
+            const $companyAdminRequired = $('.company-admin-required');
+
+            function setCompanyAdminFieldsVisible(visible) {
+                $companyAdminFields.toggleClass('d-none', !visible);
+                $companyAdminRequired.prop('required', visible);
+                if (!visible) {
+                    $companyAdminRequired.val('');
+                }
+            }
 
             function updateBillingRateHelp() {
                 const billingMode = $billingMode.val() || 'company';
@@ -357,6 +406,7 @@ if (!isset($billingModes['company'])) {
                 $monthlyRate.val('0.00');
                 $modalTitle.text('Add Company');
                 $deleteBtn.addClass('d-none');
+                setCompanyAdminFieldsVisible(true);
                 updateBillingRateHelp();
             }
 
@@ -372,6 +422,7 @@ if (!isset($billingModes['company'])) {
                 $monthlyRate.val($button.data('monthly-rate') || '0.00');
                 $modalTitle.text('Edit Company');
                 $deleteBtn.removeClass('d-none');
+                setCompanyAdminFieldsVisible(false);
                 updateBillingRateHelp();
                 $modal.modal('show');
             }
@@ -442,6 +493,15 @@ if (!isset($billingModes['company'])) {
             });
 
             $('#saveCompanyBtn').on('click', function() {
+                if (!$companyForm[0].checkValidity()) {
+                    $companyForm[0].reportValidity();
+                    return;
+                }
+
+                if (!$('#settingsID').val() && $('#adminPassword').val() !== $('#adminPasswordConfirm').val()) {
+                    alert('Administrator passwords do not match.');
+                    return;
+                }
                 const formData = $companyForm.serialize();
                 
                 $.post(saveCompanyUrl, formData, function(response) {

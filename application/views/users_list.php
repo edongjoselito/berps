@@ -416,6 +416,9 @@ foreach ($users as $user) {
                                                             </span>
                                                         </td>
                                                         <td class="text-center">
+                                                            <?php if ($positionKey === 'admin'): ?>
+                                                            <span class="text-muted small"><i class="mdi mdi-shield-account-outline"></i> Managed by Super Admin</span>
+                                                            <?php else: ?>
                                                             <div class="action-stack">
                                                                 <button type="button"
                                                                     class="action-btn action-edit"
@@ -442,6 +445,7 @@ foreach ($users as $user) {
                                                                     Delete
                                                                 </a>
                                                             </div>
+                                                            <?php endif; ?>
                                                         </td>
                                                     </tr>
                                                 <?php endforeach; ?>
@@ -587,6 +591,9 @@ foreach ($users as $user) {
                 $modalId = 'editUserModal' . $safeId;
                 $username = isset($user->username) ? (string) $user->username : '';
                 $position = isset($user->position) ? (string) $user->position : '';
+                if (strtolower(trim($position)) === 'admin') {
+                    continue;
+                }
                 $email = isset($user->email) ? (string) $user->email : '';
                 $firstName = isset($user->fName) ? (string) $user->fName : '';
                 $middleName = isset($user->mName) ? (string) $user->mName : '';

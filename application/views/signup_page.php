@@ -294,7 +294,7 @@
             <div class="signup-card">
                 <div class="signup-header">
                     <h1>Create your BERPS account</h1>
-                    <p>Set up your administrator access. You can complete your business settings after signing in.</p>
+                    <p>Create an individual workspace for your own BERPS account. Company accounts are created by the BERPS Super Administrator.</p>
                 </div>
                 
                 <?php if ($this->session->flashdata('signup_error')): ?>
@@ -337,14 +337,7 @@
                         </div>
                     </div>
                     
-                    <input type="hidden" name="accountType" value="company">
-                    <input type="hidden" name="compName" value="">
-                    <input type="hidden" name="compTin" value="">
-                    <input type="hidden" name="compType" value="">
-                    <input type="hidden" name="compAddress" value="">
-                    <input type="hidden" name="proprietor" value="">
-                    <input type="hidden" name="businessLines" value="">
-                    
+                    <input type="hidden" name="accountType" value="individual">
                     <input type="hidden" name="package" value="2">
                     
                     <div id="packageDetails" style="margin-top: 15px; padding: 15px; background: #f7f9fc; border-radius: 10px; border: 1px solid var(--border); display: none;">
@@ -529,9 +522,9 @@
         if (signupForm) {
             signupForm.addEventListener('submit', function(e) {
                 const password = document.getElementById('password').value;
-                if (password.length < 6) {
+                if (password.length < 8) {
                     e.preventDefault();
-                    alert('Password must be at least 6 characters long.');
+                    alert('Password must be at least 8 characters long.');
                     return false;
                 }
             });

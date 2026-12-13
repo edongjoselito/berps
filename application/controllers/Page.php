@@ -102,6 +102,8 @@ class Page extends CI_Controller
     $this->_ensureClientSupportTables();
     $this->_ensureKnowledgeBaseAttachmentColumns();
     $this->_ensureCompanyFeatureTables();
+    $this->_ensureAccountOwnershipSchema();
+    $this->_ensureCompanyBillingTables();
     $this->_ensureSignupPackagesTable();
     $this->_ensureRecaptchaSettingsTable();
     $this->_ensurePosActivationKeysTable();
@@ -173,6 +175,109 @@ class Page extends CI_Controller
     if (!$this->db->field_exists('created_at', 'company_features')) {
       $this->db->query("ALTER TABLE `company_features` ADD COLUMN `created_at` datetime DEFAULT NULL AFTER `is_enabled`");
     }
+  }
+
+  private function _ensureAccountOwnershipSchema()
+  {
+    if ($this->db->table_exists('users') && !$this->db->field_exists('account_type', 'users')) {
+      $this->db->query("ALTER TABLE `users` ADD COLUMN `account_type` varchar(20) NOT NULL DEFAULT 'company' AFTER `settingsID`");
+    }
+
+    if (!$this->db->table_exists('pos_settings')) {
+      return;
+    }
+
+    $columns = array(
+      'BusinessName' => "ALTER TABLE `pos_settings` ADD COLUMN `BusinessName` varchar(150) DEFAULT NULL AFTER `CompName`",
+      'CompEmail' => "ALTER TABLE `pos_settings` ADD COLUMN `CompEmail` varchar(100) DEFAULT NULL AFTER `CompAddress`",
+      'CompPhone' => "ALTER TABLE `pos_settings` ADD COLUMN `CompPhone` varchar(50) DEFAULT NULL AFTER `CompEmail`",
+      'account_type' => "ALTER TABLE `pos_settings` ADD COLUMN `account_type` varchar(20) NOT NULL DEFAULT 'company' AFTER `settingsID`",
+    );
+
+    foreach ($columns as $column => $sql) {
+      if (!$this->db->field_exists($column, 'pos_settings')) {
+        $this->db->query($sql);
+      }
+    }
+
+    // Legacy public signups used a non-existent shared settingsID. Classify
+    // only that unambiguous orphaned pattern; never relabel a real company user.
+    if ($this->db->field_exists('account_type', 'users')) {
+      $this->db->query("
+        UPDATE `users` u
+        LEFT JOIN `pos_settings` p ON p.settingsID = u.settingsID
+        SET u.account_type = 'individual'
+        WHERE u.account_type = 'company'
+          AND p.settingsID IS NULL
+          AND u.confirmation_token IS NOT NULL
+          AND LOWER(TRIM(COALESCE(u.position, ''))) = 'admin'
+      ");
+
+      $legacyIndividuals = $this->db
+        ->select('u.user_id, u.email, u.fName, u.lName')
+        ->from('users u')
+        ->join('pos_settings p', 'p.settingsID = u.settingsID', 'left')
+        ->where('u.account_type', 'individual')
+        ->where("(p.settingsID IS NULL OR p.account_type <> 'individual')", null, false)
+        ->get()
+        ->result();
+
+      foreach ($legacyIndividuals as $legacyIndividual) {
+        $displayName = trim((string) ($legacyIndividual->fName ?? '') . ' ' . (string) ($legacyIndividual->lName ?? ''));
+        if ($displayName === '') {
+          $displayName = trim((string) ($legacyIndividual->email ?? 'Individual'));
+        }
+
+        $this->db->trans_begin();
+        $newSettingsID = $this->_nextAccountSettingsID();
+        $workspaceCreated = $this->db->insert('pos_settings', array(
+          'settingsID' => $newSettingsID,
+          'CompName' => $displayName . ' - Individual',
+          'BusinessName' => $displayName,
+          'CompEmail' => trim((string) ($legacyIndividual->email ?? '')),
+          'account_type' => 'individual',
+          'package_id' => 2,
+          'package_ids' => '2',
+        ));
+
+        if ($workspaceCreated && $newSettingsID > 0) {
+          $this->db
+            ->where('user_id', (int) $legacyIndividual->user_id)
+            ->where('account_type', 'individual')
+            ->update('users', array('settingsID' => $newSettingsID));
+          $this->_replaceCompanyFeatures($newSettingsID, array('tasks', 'notes', 'calendar'));
+        }
+
+        if (!$workspaceCreated || $newSettingsID <= 0 || !$this->db->trans_status()) {
+          $this->db->trans_rollback();
+        } else {
+          $this->db->trans_commit();
+        }
+      }
+    }
+  }
+
+  private function _nextAccountSettingsID()
+  {
+    $maxSettingsID = 0;
+    $tables = $this->db->query("
+      SELECT TABLE_NAME
+      FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND COLUMN_NAME = 'settingsID'
+    ")->result();
+
+    foreach ($tables as $table) {
+      $tableName = (string) ($table->TABLE_NAME ?? '');
+      if ($tableName === '') {
+        continue;
+      }
+
+      $row = $this->db->select_max('settingsID', 'max_settings_id')->get($tableName)->row();
+      $maxSettingsID = max($maxSettingsID, (int) ($row->max_settings_id ?? 0));
+    }
+
+    return $maxSettingsID + 1;
   }
 
   private function _ensureSignupPackagesTable()
@@ -4801,11 +4906,16 @@ class Page extends CI_Controller
       $user_id = $this->session->userdata('user_id');
 
       // Get all companies/settings
-      $result['companies'] = $this->db->get('pos_settings')->result();
+      $result['companies'] = $this->db
+        ->where('account_type', 'company')
+        ->get('pos_settings')->result();
 
       // Get total counts across all companies
       $result['totalCompanies'] = count($result['companies']);
       $result['totalUsers'] = $this->db->count_all('users');
+      $result['totalIndividuals'] = $this->db
+        ->where('account_type', 'individual')
+        ->count_all_results('users');
       $result['totalClients'] = $this->db->count_all('customers');
 
       // Auto-create user_reminders table if it doesn't exist
@@ -4928,7 +5038,10 @@ class Page extends CI_Controller
       return;
     }
 
-    $result['companies'] = $this->db->get('pos_settings')->result();
+    $result['companies'] = $this->db
+      ->where('account_type', 'company')
+      ->order_by('CompName', 'ASC')
+      ->get('pos_settings')->result();
     $result['billingModeOptions'] = $this->_getCompanyBillingModeOptions();
     $this->load->view('super_admin_companies', $result);
   }
@@ -4940,7 +5053,10 @@ class Page extends CI_Controller
       return;
     }
 
-    $companies = $this->db->order_by('CompName', 'ASC')->get('pos_settings')->result();
+    $companies = $this->db
+      ->where('account_type', 'company')
+      ->order_by('CompName', 'ASC')
+      ->get('pos_settings')->result();
     $billingSummaries = array();
     $overviewTotals = array(
       'company_count' => count($companies),
@@ -4985,7 +5101,10 @@ class Page extends CI_Controller
       return;
     }
 
-    $company = $this->db->where('settingsID', $settingsID)->get('pos_settings')->row();
+    $company = $this->db
+      ->where('settingsID', $settingsID)
+      ->where('account_type', 'company')
+      ->get('pos_settings')->row();
     if (!$company) {
       show_404();
       return;
@@ -5040,6 +5159,7 @@ class Page extends CI_Controller
     }
 
     $this->db->where('settingsID', $settingsID);
+    $this->db->where('account_type', 'company');
     $result['company'] = $this->db->get('pos_settings')->row();
     if (!$result['company']) {
       show_404();
@@ -5229,6 +5349,7 @@ class Page extends CI_Controller
     // "const companies = ;" -- a syntax error that kills every click handler.
     $result['companies'] = $this->db
       ->select('settingsID, CompName, CompAddress, CompTin, Proprietor, CompType, BusinessCategory, package_id, package_ids, offline_first_enabled')
+      ->where('account_type', 'company')
       ->get('pos_settings')->result();
 
     // Only select the columns the view actually needs. Selecting * here would
@@ -5240,7 +5361,10 @@ class Page extends CI_Controller
     if ($settingsID) {
       $this->db->where('settingsID', (int) $settingsID);
     }
-    $result['admins'] = $this->db->where('position', 'Admin')->get('users')->result();
+    $result['admins'] = $this->db
+      ->where('position', 'Admin')
+      ->where('account_type', 'company')
+      ->get('users')->result();
 
     // Pass the filter settingsID to the view
     $result['filterSettingsID'] = $settingsID ? (int) $settingsID : null;
@@ -5256,18 +5380,82 @@ class Page extends CI_Controller
     }
 
     $settingsID = $this->input->get('settingsID');
-    $result['companies'] = $this->db->get('pos_settings')->result();
+    $result['companies'] = $this->db
+      ->where('account_type', 'company')
+      ->get('pos_settings')->result();
 
     // Filter users by settingsID if provided
     if ($settingsID) {
       $this->db->where('settingsID', (int) $settingsID);
     }
-    $result['users'] = $this->db->get('users')->result();
+    $result['users'] = $this->db
+      ->where('account_type', 'company')
+      ->get('users')->result();
 
     // Pass the filter settingsID to the view
     $result['filterSettingsID'] = $settingsID ? (int) $settingsID : null;
 
     $this->load->view('super_admin_users', $result);
+  }
+
+  function superAdminIndividuals()
+  {
+    if (!$this->_is_system_admin_user()) {
+      echo "Access Denied";
+      return;
+    }
+
+    $createdColumn = $this->db->field_exists('created_at', 'users') ? 'u.created_at' : 'u.dateCreated';
+    $result['individuals'] = $this->db
+      ->select('u.user_id, u.username, u.email, u.fName, u.lName, u.acctStat, u.settingsID, ' . $createdColumn . ' AS signup_date, p.CompName AS workspace_name, p.package_id')
+      ->from('users u')
+      ->join('pos_settings p', 'p.settingsID = u.settingsID', 'left')
+      ->where('u.account_type', 'individual')
+      ->order_by($createdColumn, 'DESC', false)
+      ->get()
+      ->result();
+
+    $this->load->view('super_admin_individuals', $result);
+  }
+
+  function updateIndividualStatus()
+  {
+    header('Content-Type: application/json');
+
+    if (!$this->_is_system_admin_user()) {
+      echo json_encode(array('success' => false, 'message' => 'Access Denied'));
+      return;
+    }
+
+    $userId = (int) $this->input->post('user_id');
+    $status = strtolower(trim((string) $this->input->post('status')));
+    $statusMap = array('active' => 'Active', 'inactive' => 'Inactive');
+
+    if ($userId <= 0 || !isset($statusMap[$status])) {
+      echo json_encode(array('success' => false, 'message' => 'Invalid account status request'));
+      return;
+    }
+
+    $individual = $this->db
+      ->where('user_id', $userId)
+      ->where('account_type', 'individual')
+      ->get('users')
+      ->row();
+
+    if (!$individual) {
+      echo json_encode(array('success' => false, 'message' => 'Individual signup not found'));
+      return;
+    }
+
+    $updated = $this->db
+      ->where('user_id', $userId)
+      ->where('account_type', 'individual')
+      ->update('users', array('acctStat' => $statusMap[$status]));
+
+    echo json_encode(array(
+      'success' => (bool) $updated,
+      'message' => $updated ? 'Individual account status updated' : 'Failed to update account status',
+    ));
   }
 
   function saveSuperAdminUser()
@@ -5337,6 +5525,7 @@ class Page extends CI_Controller
       }
 
       $data['settingsID'] = $settingsID;
+      $data['account_type'] = 'company';
       
       // Only add created_at if the field exists
       if ($this->db->field_exists('created_at', 'users')) {
@@ -5406,6 +5595,11 @@ class Page extends CI_Controller
     $compType = trim((string) $this->input->post('CompType'));
     $billingMode = $this->_normalizeCompanyBillingMode($this->input->post('billing_mode'));
     $monthlyRateInput = str_replace(',', '', trim((string) $this->input->post('monthly_rate')));
+    $adminFirstName = trim((string) $this->input->post('admin_fName'));
+    $adminLastName = trim((string) $this->input->post('admin_lName'));
+    $adminEmail = trim((string) $this->input->post('admin_email'));
+    $adminPassword = (string) $this->input->post('admin_password');
+    $adminPasswordConfirm = (string) $this->input->post('admin_password_confirm');
 
     if ($billingMode !== 'free' && $monthlyRateInput === '') {
       echo json_encode(array('success' => false, 'message' => 'Monthly rate is required for paid billing modes'));
@@ -5426,6 +5620,56 @@ class Page extends CI_Controller
       return;
     }
 
+    if ($compEmail !== '' && !filter_var($compEmail, FILTER_VALIDATE_EMAIL)) {
+      echo json_encode(array('success' => false, 'message' => 'Company email format is invalid'));
+      return;
+    }
+
+    if ($settingsID <= 0) {
+      if ($adminFirstName === '' || $adminLastName === '' || $adminEmail === '' || $adminPassword === '') {
+        echo json_encode(array('success' => false, 'message' => 'First company admin details are required'));
+        return;
+      }
+
+      if (!filter_var($adminEmail, FILTER_VALIDATE_EMAIL)) {
+        echo json_encode(array('success' => false, 'message' => 'Administrator email format is invalid'));
+        return;
+      }
+
+      if (strlen($adminPassword) < 8) {
+        echo json_encode(array('success' => false, 'message' => 'Administrator password must be at least 8 characters'));
+        return;
+      }
+
+      if (!hash_equals($adminPassword, $adminPasswordConfirm)) {
+        echo json_encode(array('success' => false, 'message' => 'Administrator passwords do not match'));
+        return;
+      }
+
+      $existingAdminLogin = $this->db
+        ->group_start()
+        ->where('username', $adminEmail)
+        ->or_where('email', $adminEmail)
+        ->group_end()
+        ->get('users')
+        ->row();
+
+      if ($existingAdminLogin) {
+        echo json_encode(array('success' => false, 'message' => 'Administrator email is already registered'));
+        return;
+      }
+    } else {
+      $existingCompany = $this->db
+        ->where('settingsID', $settingsID)
+        ->where('account_type', 'company')
+        ->get('pos_settings')
+        ->row();
+      if (!$existingCompany) {
+        echo json_encode(array('success' => false, 'message' => 'Company not found'));
+        return;
+      }
+    }
+
     $data = array(
       'CompName' => $compName,
       'BusinessName' => $businessName !== '' ? $businessName : $compName,
@@ -5434,27 +5678,54 @@ class Page extends CI_Controller
       'CompAddress' => $compAddress,
       'billing_mode' => $billingMode,
       'monthly_rate' => $monthlyRate,
+      'account_type' => 'company',
     );
 
     if ($this->db->field_exists('CompType', 'pos_settings')) {
       $data['CompType'] = $compType;
     }
 
+    $this->db->trans_begin();
+
     if ($settingsID > 0) {
       // Update existing
       $this->db->where('settingsID', $settingsID);
+      $this->db->where('account_type', 'company');
       $result = $this->db->update('pos_settings', $data);
     } else {
       // Create new
+      $settingsID = $this->_nextAccountSettingsID();
+      $data['settingsID'] = $settingsID;
       $result = $this->db->insert('pos_settings', $data);
-      $settingsID = $this->db->insert_id();
+
+      if ($result && $settingsID > 0) {
+        $adminData = array(
+          'username' => $adminEmail,
+          'email' => $adminEmail,
+          'password' => password_hash($adminPassword, PASSWORD_BCRYPT),
+          'fName' => $adminFirstName,
+          'lName' => $adminLastName,
+          'position' => 'Admin',
+          'acctStat' => 'Active',
+          'settingsID' => $settingsID,
+          'account_type' => 'company',
+        );
+        $result = $this->db->insert('users', $adminData);
+      }
     }
 
-    if ($result) {
-      echo json_encode(array('success' => true, 'message' => 'Company saved successfully', 'settingsID' => $settingsID));
-    } else {
+    if (!$result || !$this->db->trans_status()) {
+      $this->db->trans_rollback();
       echo json_encode(array('success' => false, 'message' => 'Failed to save company'));
+      return;
     }
+
+    $this->db->trans_commit();
+    echo json_encode(array(
+      'success' => true,
+      'message' => $this->input->post('settingsID') ? 'Company saved successfully' : 'Company and first administrator created successfully',
+      'settingsID' => $settingsID,
+    ));
   }
 
   function saveCompanyBillingEntry()
@@ -5636,6 +5907,16 @@ class Page extends CI_Controller
       return;
     }
 
+    $company = $this->db
+      ->where('settingsID', $settingsID)
+      ->where('account_type', 'company')
+      ->get('pos_settings')
+      ->row();
+    if (!$company) {
+      echo json_encode(array('success' => false, 'message' => 'Company not found'));
+      return;
+    }
+
     // Check if company has users or clients
     $userCount = $this->db->where('settingsID', $settingsID)->count_all_results('users');
     $clientCount = $this->db->where('settingsID', $settingsID)->count_all_results('customers');
@@ -5646,6 +5927,7 @@ class Page extends CI_Controller
     }
 
     $this->db->where('settingsID', $settingsID);
+    $this->db->where('account_type', 'company');
     $result = $this->db->delete('pos_settings');
 
     if ($this->db->affected_rows() > 0) {
@@ -5673,7 +5955,10 @@ class Page extends CI_Controller
       return;
     }
 
-    $company = $this->db->where('settingsID', $settingsID)->get('pos_settings')->row();
+    $company = $this->db
+      ->where('settingsID', $settingsID)
+      ->where('account_type', 'company')
+      ->get('pos_settings')->row();
     if (!$company) {
       echo json_encode(array('success' => false, 'message' => 'Company not found'));
       return;
@@ -5752,11 +6037,61 @@ class Page extends CI_Controller
       return;
     }
 
+    $company = $this->db
+      ->where('settingsID', $settingsID)
+      ->where('account_type', 'company')
+      ->get('pos_settings')
+      ->row();
+    if (!$company) {
+      echo json_encode(array('success' => false, 'message' => 'Company not found'));
+      return;
+    }
+
+    if ($username === '' || $email === '') {
+      echo json_encode(array('success' => false, 'message' => 'Username and email are required'));
+      return;
+    }
+
+    if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+      echo json_encode(array('success' => false, 'message' => 'Invalid email format'));
+      return;
+    }
+
+    if ($password !== '' && strlen($password) < 8) {
+      echo json_encode(array('success' => false, 'message' => 'Password must be at least 8 characters'));
+      return;
+    }
+
+    $this->db
+      ->group_start()
+      ->where('username', $username)
+      ->or_where('email', $email)
+      ->group_end();
+    if ($adminUserId > 0) {
+      $this->db->where('user_id !=', $adminUserId);
+    }
+    if ($this->db->get('users')->row()) {
+      echo json_encode(array('success' => false, 'message' => 'Username or email already exists'));
+      return;
+    }
+
     if ($adminUserId > 0) {
       // Update existing admin
+      $existingAdmin = $this->db
+        ->where('user_id', $adminUserId)
+        ->where('position', 'Admin')
+        ->where('account_type', 'company')
+        ->get('users')
+        ->row();
+      if (!$existingAdmin) {
+        echo json_encode(array('success' => false, 'message' => 'Company administrator not found'));
+        return;
+      }
+
       $data = array(
         'settingsID' => $settingsID,
         'position' => 'Admin',
+        'account_type' => 'company',
       );
 
       if ($username !== '') $data['username'] = $username;
@@ -5766,18 +6101,12 @@ class Page extends CI_Controller
       if ($password !== '') $data['password'] = password_hash($password, PASSWORD_BCRYPT);
 
       $this->db->where('user_id', $adminUserId);
+      $this->db->where('account_type', 'company');
       $result = $this->db->update('users', $data);
     } else {
       // Create new admin
-      if ($username === '' || $email === '' || $password === '') {
-        echo json_encode(array('success' => false, 'message' => 'Username, email, and password are required'));
-        return;
-      }
-
-      // Check if username exists
-      $existing = $this->db->where('username', $username)->get('users')->row();
-      if ($existing) {
-        echo json_encode(array('success' => false, 'message' => 'Username already exists'));
+      if ($password === '') {
+        echo json_encode(array('success' => false, 'message' => 'Password is required'));
         return;
       }
 
@@ -5790,6 +6119,7 @@ class Page extends CI_Controller
         'position' => 'Admin',
         'settingsID' => $settingsID,
         'acctStat' => 'Active',
+        'account_type' => 'company',
       );
 
       // Check if created_at column exists

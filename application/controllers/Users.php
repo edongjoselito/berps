@@ -53,8 +53,28 @@ class Users extends CI_Controller
     public function create()
     {
         if ($this->input->post()) {
-            $position = $this->input->post('position');
+            $position = trim((string) $this->input->post('position'));
+            $email = trim((string) $this->input->post('email'));
+            $password = (string) $this->input->post('password');
             $currentLevel = strtolower((string) $this->session->userdata('level'));
+
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                $this->session->set_flashdata('users_error', 'Please enter a valid email address.');
+                redirect('users');
+                return;
+            }
+
+            if (strlen($password) < 8) {
+                $this->session->set_flashdata('users_error', 'Password must be at least 8 characters long.');
+                redirect('users');
+                return;
+            }
+
+            if ($this->User_model->login_exists($email)) {
+                $this->session->set_flashdata('users_error', 'That email is already registered.');
+                redirect('users');
+                return;
+            }
 
             // Legacy POS Admin can create POS operations users only.
             if ($currentLevel === 'pos admin') {
@@ -80,16 +100,17 @@ class Users extends CI_Controller
             }
 
             $data = [
-                'username' => $this->input->post('email'),
-                'password'   => password_hash($this->input->post('password'), PASSWORD_DEFAULT),
+                'username' => $email,
+                'password'   => password_hash($password, PASSWORD_DEFAULT),
                 'position'   => $position,
                 'fName'      => $this->input->post('fName'),
                 'mName'      => $this->input->post('mName'),
                 'lName'      => $this->input->post('lName'),
-                'email'      => $this->input->post('email'),
+                'email'      => $email,
                 'avatar'     => $this->input->post('avatar'),
                 'acctStat'   => $this->input->post('acctStat'),
-                'settingsID' => $this->session->userdata('settingsID')
+                'settingsID' => $this->session->userdata('settingsID'),
+                'account_type' => 'company'
             ];
             $this->User_model->insert($data);
             redirect('users');
@@ -99,12 +120,21 @@ class Users extends CI_Controller
 
     public function edit($id)
     {
-        $data['user'] = $this->User_model->get_by_id($id);
+        $data['user'] = $this->_get_manageable_company_user($id);
+        if (!$data['user']) {
+            return;
+        }
         if ($this->input->post()) {
-            $position = $this->input->post('position');
+            $position = trim((string) $this->input->post('position'));
             $currentLevel = strtolower((string) $this->session->userdata('level'));
             $currentUser = $data['user'];
             $existingPosition = isset($currentUser->position) ? (string) $currentUser->position : '';
+
+            if ($currentLevel === 'admin' && strtolower(trim($existingPosition)) === 'admin') {
+                $this->session->set_flashdata('users_error', 'Company administrator accounts are managed by the Super Administrator.');
+                redirect('users');
+                return;
+            }
 
             // Legacy POS Admin can assign POS operations roles only. Existing legacy roles can be preserved.
             if ($currentLevel === 'pos admin') {
@@ -141,14 +171,27 @@ class Users extends CI_Controller
             }
 
             $updateData = [
-                'username'   => $this->input->post('username'),
+                'username'   => trim((string) $this->input->post('username')),
                 'position'   => $position,
                 'fName'      => $this->input->post('fName'),
                 'mName'      => $this->input->post('mName'),
                 'lName'      => $this->input->post('lName'),
-                'email'      => $this->input->post('email')
+                'email'      => trim((string) $this->input->post('email'))
             ];
-            $this->User_model->update($id, $updateData);
+
+            if ($updateData['username'] === '' || !filter_var($updateData['email'], FILTER_VALIDATE_EMAIL)) {
+                $this->session->set_flashdata('users_error', 'A valid username and email are required.');
+                redirect('users');
+                return;
+            }
+
+            if ($this->User_model->login_exists($updateData['email'], $id)) {
+                $this->session->set_flashdata('users_error', 'That email is already registered.');
+                redirect('users');
+                return;
+            }
+
+            $this->User_model->update_for_settings($id, $this->session->userdata('settingsID'), $updateData);
             redirect('users');
         }
         $this->load->view('users/edit', $data);
@@ -156,7 +199,18 @@ class Users extends CI_Controller
 
     public function delete($id)
     {
-        $this->User_model->delete($id);
+        $user = $this->_get_manageable_company_user($id);
+        if (!$user) {
+            return;
+        }
+
+        if (strtolower(trim((string) ($user->position ?? ''))) === 'admin') {
+            $this->session->set_flashdata('users_error', 'Company administrator accounts are managed by the Super Administrator.');
+            redirect('users');
+            return;
+        }
+
+        $this->User_model->delete_for_settings($id, $this->session->userdata('settingsID'));
         redirect('users');
     }
 
@@ -230,10 +284,14 @@ class Users extends CI_Controller
 
     public function reset_password($id)
     {
-        $user = $this->User_model->get_by_id($id);
+        $user = $this->_get_manageable_company_user($id);
 
         if (!$user) {
-            $this->session->set_flashdata('users_error', 'User not found.');
+            return;
+        }
+
+        if (strtolower(trim((string) ($user->position ?? ''))) === 'admin') {
+            $this->session->set_flashdata('users_error', 'Company administrator accounts are managed by the Super Administrator.');
             return redirect('users');
         }
 
@@ -261,7 +319,7 @@ class Users extends CI_Controller
         $newPasswordHash = password_hash($temporaryPassword, PASSWORD_DEFAULT);
         $oldHash = isset($user->password) ? (string) $user->password : null;
 
-        if (!$this->User_model->update($id, ['password' => $newPasswordHash])) {
+        if (!$this->User_model->update_for_settings($id, $this->session->userdata('settingsID'), ['password' => $newPasswordHash])) {
             $this->_set_notice('Could not update password.', 'error');
             return redirect('users');
         }
@@ -325,7 +383,7 @@ class Users extends CI_Controller
         } else {
             // revert password if email fails
             if ($oldHash !== null) {
-                $this->User_model->update($id, ['password' => $oldHash]);
+                $this->User_model->update_for_settings($id, $this->session->userdata('settingsID'), ['password' => $oldHash]);
             }
             $errorMsg = strip_tags($this->email->print_debugger(['headers']));
             $this->_set_notice('Could not send email. Password was not changed. ' . $errorMsg, 'error');
@@ -377,7 +435,33 @@ class Users extends CI_Controller
     private function _can_manage_users()
     {
         $level = strtolower((string) $this->session->userdata('level'));
-        return in_array($level, ['admin', 'pos admin'], true);
+        if (!in_array($level, ['admin', 'pos admin'], true)) {
+            return false;
+        }
+
+        if (!$this->db->field_exists('account_type', 'pos_settings')) {
+            return true;
+        }
+
+        $settingsID = (int) $this->session->userdata('settingsID');
+        return $this->db
+            ->where('settingsID', $settingsID)
+            ->where('account_type', 'company')
+            ->count_all_results('pos_settings') === 1;
+    }
+
+    private function _get_manageable_company_user($userId)
+    {
+        $settingsID = (int) $this->session->userdata('settingsID');
+        $user = $this->User_model->get_by_id_and_settings((int) $userId, $settingsID);
+
+        if ($user) {
+            return $user;
+        }
+
+        $this->session->set_flashdata('users_error', 'User not found in your company.');
+        redirect('users');
+        return null;
     }
 
     private function _load_current_company_feature_access()

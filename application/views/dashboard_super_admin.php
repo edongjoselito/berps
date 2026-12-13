@@ -1,6 +1,7 @@
 <?php
 $totalCompaniesValue = isset($totalCompanies) ? (int) $totalCompanies : 0;
 $totalUsersValue = isset($totalUsers) ? (int) $totalUsers : 0;
+$totalIndividualsValue = isset($totalIndividuals) ? (int) $totalIndividuals : 0;
 $totalClientsValue = isset($totalClients) ? (int) $totalClients : 0;
 $companies = isset($companies) ? $companies : array();
 
@@ -28,6 +29,12 @@ $quickActions = array(
         'meta' => 'Assign and manage admin users for each company.',
         'icon' => 'mdi-account-key',
         'url' => base_url() . 'Page/superAdminAdmins',
+    ),
+    array(
+        'label' => 'Individual Signups',
+        'meta' => 'Review public self-signups separately from company accounts.',
+        'icon' => 'mdi-account-outline',
+        'url' => base_url() . 'Page/superAdminIndividuals',
     ),
     array(
         'label' => 'Billing & Payments',
@@ -89,6 +96,13 @@ $quickActions = array(
                                     <p class="berps-stat-card__label">Total clients</p>
                                 </div>
                                 <span class="berps-stat-card__icon" aria-hidden="true"><i class="mdi mdi-account-multiple"></i></span>
+                            </div>
+                            <div class="berps-stat-card berps-tone-warning">
+                                <div>
+                                    <p class="berps-stat-card__value"><?= number_format($totalIndividualsValue); ?></p>
+                                    <p class="berps-stat-card__label">Individual signups</p>
+                                </div>
+                                <span class="berps-stat-card__icon" aria-hidden="true"><i class="mdi mdi-account-outline"></i></span>
                             </div>
                         </div>
                     </section>
