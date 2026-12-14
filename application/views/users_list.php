@@ -12,6 +12,7 @@ $flashError = isset($users_notice_type) && $users_notice_type === 'error'
 $currentLevel = strtolower(trim((string) ($this->session->userdata('level') ?? '')));
 $isPosAdmin = ($currentLevel === 'pos admin');
 $canManagePosRoles = isset($canManagePosRoles) ? (bool) $canManagePosRoles : true;
+$isIndividualWorkspace = strtolower(trim((string) ($workspaceAccountType ?? 'company'))) === 'individual';
 
 $buildPositionOptions = static function ($isPosAdminView, $canManagePosRolesView, $currentPosition = '') {
     $currentPosition = trim((string) $currentPosition);
@@ -107,7 +108,7 @@ foreach ($users as $user) {
 
                     <?php if (!$canManagePosRoles): ?>
                         <div class="alert alert-info alert-dismissible fade show mt-3" role="alert">
-                            POS Manager and Cashier role creation is disabled for this company until <strong>Package 4: POS</strong> is enabled.
+                            POS Manager and Cashier role creation is disabled for this workspace until <strong>Package 4: POS</strong> is enabled.
                             <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                                 <span aria-hidden="true">&times;</span>
                             </button>
@@ -345,7 +346,7 @@ foreach ($users as $user) {
                         <div class="stat-card stat-total">
                             <div class="stat-label">Total Accounts</div>
                             <div class="stat-value"><?= number_format($totalUsers); ?></div>
-                            <div class="stat-meta">All users under the current company settings.</div>
+                            <div class="stat-meta">All users under the current workspace.</div>
                         </div>
                         <div class="stat-card stat-admin">
                             <div class="stat-label">Admin Accounts</div>
@@ -417,7 +418,7 @@ foreach ($users as $user) {
                                                         </td>
                                                         <td class="text-center">
                                                             <?php if ($positionKey === 'admin'): ?>
-                                                            <span class="text-muted small"><i class="mdi mdi-shield-account-outline"></i> Managed by Super Admin</span>
+                                                            <span class="text-muted small"><i class="mdi mdi-shield-account-outline"></i> <?= $isIndividualWorkspace ? 'Workspace owner' : 'Managed by Super Admin'; ?></span>
                                                             <?php else: ?>
                                                             <div class="action-stack">
                                                                 <button type="button"

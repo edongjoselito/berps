@@ -2057,6 +2057,69 @@ class Page extends CI_Controller
     return in_array(strtolower(trim((string) $this->session->userdata('level'))), array('staff', 'encoder'), true);
   }
 
+  private function _resolve_task_assignees($rawValue, $settingsID)
+  {
+    $result = array('ids' => array(), 'invalid' => array());
+
+    if (is_array($rawValue)) {
+      $rawValue = implode(',', array_map('strval', $rawValue));
+    }
+
+    $rawValue = trim((string) $rawValue);
+    if ($rawValue === '') {
+      return $result;
+    }
+
+    $settingsID = (int) $settingsID;
+    $tokens = preg_split('/\s*,\s*/', $rawValue);
+    if (!is_array($tokens) || empty($tokens)) {
+      $result['invalid'][] = $rawValue;
+      return $result;
+    }
+
+    $assignableUsers = $settingsID > 0 ? $this->CashModel->taskAssignableUsers($settingsID) : array();
+    $usersById = array();
+    $usersByLogin = array();
+
+    foreach ($assignableUsers as $assignableUser) {
+      $userId = (int) ($assignableUser->user_id ?? 0);
+      if ($userId <= 0) {
+        continue;
+      }
+
+      $usersById[$userId] = $userId;
+      foreach (array($assignableUser->username ?? '', $assignableUser->email ?? '') as $loginValue) {
+        $loginKey = strtolower(trim((string) $loginValue));
+        if ($loginKey !== '' && !isset($usersByLogin[$loginKey])) {
+          $usersByLogin[$loginKey] = $userId;
+        }
+      }
+    }
+
+    $resolvedIds = array();
+    foreach ($tokens as $token) {
+      $token = trim((string) $token);
+      if ($token === '') {
+        continue;
+      }
+
+      if (ctype_digit($token) && isset($usersById[(int) $token])) {
+        $resolvedIds[] = $usersById[(int) $token];
+        continue;
+      }
+
+      $loginKey = strtolower($token);
+      if (isset($usersByLogin[$loginKey])) {
+        $resolvedIds[] = $usersByLogin[$loginKey];
+      } else {
+        $result['invalid'][] = $token;
+      }
+    }
+
+    $result['ids'] = array_values(array_unique($resolvedIds));
+    return $result;
+  }
+
   private function _is_client_user()
   {
     return strtolower(trim((string) $this->session->userdata('level'))) === 'client';
@@ -4915,6 +4978,7 @@ class Page extends CI_Controller
       $result['totalUsers'] = $this->db->count_all('users');
       $result['totalIndividuals'] = $this->db
         ->where('account_type', 'individual')
+        ->where('position', 'Admin')
         ->count_all_results('users');
       $result['totalClients'] = $this->db->count_all('customers');
 
@@ -5411,6 +5475,7 @@ class Page extends CI_Controller
       ->from('users u')
       ->join('pos_settings p', 'p.settingsID = u.settingsID', 'left')
       ->where('u.account_type', 'individual')
+      ->where('u.position', 'Admin')
       ->order_by($createdColumn, 'DESC', false)
       ->get()
       ->result();
@@ -5439,6 +5504,7 @@ class Page extends CI_Controller
     $individual = $this->db
       ->where('user_id', $userId)
       ->where('account_type', 'individual')
+      ->where('position', 'Admin')
       ->get('users')
       ->row();
 
@@ -5450,6 +5516,7 @@ class Page extends CI_Controller
     $updated = $this->db
       ->where('user_id', $userId)
       ->where('account_type', 'individual')
+      ->where('position', 'Admin')
       ->update('users', array('acctStat' => $statusMap[$status]));
 
     echo json_encode(array(
@@ -12644,12 +12711,8 @@ class Page extends CI_Controller
   function employeeAccomplishment()
   {
     $settingsID = $this->session->userdata('settingsID');
-    // Source staff list from employee table joined to users on email field.
-    // Only include employees that have a matching users record (so a valid user_id exists).
-    $employees = $this->CashModel->employeeList($settingsID);
-    $result['data2'] = array_values(array_filter((array) $employees, function ($row) {
-      return isset($row->user_id) && $row->user_id !== null && $row->user_id !== '';
-    }));
+    // Source reports from active workspace login users.
+    $result['data2'] = $this->CashModel->taskAssignableUsers($settingsID);
     $this->load->view('employee_task_accomplishement', $result);
   }
   function employeeAccomplishmentData()
@@ -12775,8 +12838,8 @@ class Page extends CI_Controller
       $taskFilter = 'all';
     }
 
-    // Fetch from employee table with user_id join
-    $employees = $this->CashModel->employeeList($settingsID);
+    // Fetch active workspace login users
+    $employees = $this->CashModel->taskAssignableUsers($settingsID);
 
     if (!empty($employees)) {
       foreach ($employees as $emp) {
@@ -12802,7 +12865,7 @@ class Page extends CI_Controller
 
     $result['employees'] = $employees;
     $result['projectOptions'] = $this->CashModel->getProjectName($settingsID);
-    $result['staffOptions'] = $this->CashModel->employeeList($settingsID);
+    $result['staffOptions'] = $this->CashModel->taskAssignableUsers($settingsID);
     $result['isAdmin'] = $this->session->userdata('level') === 'Admin';
     $result['open_user_id'] = $openUserId;
     $result['taskFilter'] = $taskFilter;
@@ -19161,8 +19224,8 @@ class Page extends CI_Controller
     $result['taskActionId'] = $taskActionId;
     $result['taskDueWindowDays'] = $taskWindowDays;
 
-    // Load staff list from employee table (needed for Forward Task modal)
-    $result['data2'] = $this->CashModel->employeeList($settingsID);
+    // Load assignable workspace users (needed for task assignment and Forward Task modal)
+    $result['data2'] = $this->CashModel->taskAssignableUsers($settingsID);
 
     $result['data1'] = $this->CashModel->getProjectName($settingsID);
 
@@ -19224,7 +19287,17 @@ class Page extends CI_Controller
       $priority = $this->input->post('priority');
       $attachmentLink = trim((string) $this->input->post('attachment_link'));
       $attachmentLink = $attachmentLink !== '' ? $attachmentLink : null;
-      $assignedTo = $isAdmin ? $this->input->post('assignedPerson') : $user_id;
+      if ($isAdmin) {
+        $assigneeResolution = $this->_resolve_task_assignees($this->input->post('assignedPerson'), $settingsID);
+        if (empty($assigneeResolution['ids']) || !empty($assigneeResolution['invalid'])) {
+          $this->session->set_flashdata('danger', 'Please choose a valid workspace user for task assignment.');
+          redirect('Page/projectAddTask');
+          return;
+        }
+        $assignedTo = implode(',', $assigneeResolution['ids']);
+      } else {
+        $assignedTo = (string) (int) $user_id;
+      }
 
       $pointsRaw = $this->input->post('points');
       $points = is_numeric($pointsRaw) ? (int) $pointsRaw : 1;
@@ -19398,7 +19471,14 @@ class Page extends CI_Controller
 
 
       if ($isAdmin) {
-        $data['assignedPerson'] = $this->input->post('assignedPerson');
+        $assigneeResolution = $this->_resolve_task_assignees($this->input->post('assignedPerson'), $settingsID);
+        if (empty($assigneeResolution['ids']) || !empty($assigneeResolution['invalid'])) {
+          $this->session->set_flashdata('danger', 'Please choose a valid workspace user for task assignment.');
+          redirect('Page/projectAddTask');
+          return;
+        }
+
+        $data['assignedPerson'] = implode(',', $assigneeResolution['ids']);
         $data['client_comment'] = trim((string) $this->input->post('client_comment'));
       }
 
@@ -19988,18 +20068,30 @@ class Page extends CI_Controller
       redirect('Page/projectAddTask');
       return;
     }
-    $forwardTo = (int) $this->input->post('forwardTo');
+    $forwardToInput = $this->input->post('forwardTo');
+    if (is_array($forwardToInput)) {
+      $forwardToInput = reset($forwardToInput);
+    }
+    $forwardToInput = trim((string) $forwardToInput);
     $forwardNote = $this->input->post('forwardNote');
     $settingsID = $this->session->userdata('settingsID');
     $username = $this->session->userdata('username');
     $user_id = $this->session->userdata('user_id');
 
     // Validate required fields
-    if (empty($taskID) || $forwardTo <= 0) {
-      $this->session->set_flashdata('danger', 'Please select an employee to forward the task to.');
+    if (empty($taskID) || $forwardToInput === '') {
+      $this->session->set_flashdata('danger', 'Please select a workspace user to forward the task to.');
       redirect('Page/projectAddTask');
       return;
     }
+
+    $forwardResolution = $this->_resolve_task_assignees($forwardToInput, $settingsID);
+    if (empty($forwardResolution['ids']) || !empty($forwardResolution['invalid'])) {
+      $this->session->set_flashdata('danger', 'Please select a valid workspace user to forward the task to.');
+      redirect('Page/projectAddTask');
+      return;
+    }
+    $forwardTo = (int) $forwardResolution['ids'][0];
 
     // Check if company is on Package 2
     $isPackage2 = false;
@@ -20041,6 +20133,7 @@ class Page extends CI_Controller
       ->select('*')
       ->from('projects_task')
       ->where('taskID', $taskID)
+      ->where('settingsID', $settingsID)
       ->limit(1)
       ->get()
       ->row();
@@ -20056,6 +20149,7 @@ class Page extends CI_Controller
       ->select('fName, lName, user_id')
       ->from('users')
       ->where('user_id', $originalTask->assignedPerson)
+      ->where('settingsID', $settingsID)
       ->limit(1)
       ->get()
       ->row();
@@ -20065,12 +20159,13 @@ class Page extends CI_Controller
       ->select('fName, lName, user_id, username')
       ->from('users')
       ->where('user_id', $forwardTo)
+      ->where('settingsID', $settingsID)
       ->limit(1)
       ->get()
       ->row();
 
     if (!$newAssignee) {
-      $this->session->set_flashdata('danger', 'Selected employee not found.');
+      $this->session->set_flashdata('danger', 'Selected workspace user was not found.');
       redirect('Page/projectAddTask');
       return;
     }

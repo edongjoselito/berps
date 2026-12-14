@@ -799,7 +799,7 @@ $priorityClasses = array('1' => 'priority-high', '2' => 'priority-medium', '3' =
                         <div class="form-group">
                             <label for="forward_to">Forward To</label>
                             <select class="select2-staff" id="forward_to" name="forwardTo" required style="width: 100%;">
-                                <option value="">-- Select Employee --</option>
+                                <option value="">-- Select User --</option>
                                 <?php foreach ($staffOptions as $staff): ?>
                                     <option value="<?= htmlspecialchars((string) ($staff->user_id ?? ''), ENT_QUOTES, 'UTF-8'); ?>">
                                         <?= htmlspecialchars(trim((string) (($staff->lName ?? '') . ', ' . ($staff->fName ?? ''))), ENT_QUOTES, 'UTF-8'); ?>

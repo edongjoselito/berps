@@ -5,16 +5,6 @@ $__sidebarSettingsId = (int) $__sidebarCi->session->userdata('settingsID');
 $__enabledCompanyFeatures = array();
 $__hasCompanyFeatureRestrictions = false;
 $__isPackage2 = false;
-$__isIndividualAccount = false;
-
-if ($__sidebarSettingsId > 0 && $__sidebarCi->db->field_exists('account_type', 'pos_settings')) {
-    $__accountRow = $__sidebarCi->db
-        ->select('account_type')
-        ->where('settingsID', $__sidebarSettingsId)
-        ->get('pos_settings')
-        ->row();
-    $__isIndividualAccount = strtolower(trim((string) ($__accountRow->account_type ?? 'company'))) === 'individual';
-}
 
 if ($__sidebarSettingsId > 0 && in_array($__sidebarLevel, array('admin', 'staff', 'account', 'manager', 'cashier', 'encoder'), true) && $__sidebarCi->db->table_exists('company_features')) {
     $__featureRows = $__sidebarCi->db
@@ -369,7 +359,6 @@ switch ($__sidebarLevel) {
                         </ul>
                     </li>
 
-                    <?php if (!$__isIndividualAccount): ?>
                     <li>
                         <a href="javascript: void(0);">
                             <i class="ph ph-user-plus"></i>
@@ -380,7 +369,6 @@ switch ($__sidebarLevel) {
                             <li> <a href="<?= base_url(); ?>Users/">User's List</a> </li>
                         </ul>
                     </li>
-                    <?php endif; ?>
 
                 </ul>
 

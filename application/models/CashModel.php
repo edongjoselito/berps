@@ -1561,6 +1561,23 @@ class CashModel extends CI_Model
 		return $query->result();
 	}
 
+	public function taskAssignableUsers($settingsID)
+	{
+		return $this->db
+			->select('user_id, username, fName, mName, lName, email, position')
+			->from('users')
+			->where('settingsID', $settingsID)
+			->where_in('position', ['Admin', 'Staff', 'Encoder', 'Account', 'Manager', 'Cashier', 'POS Admin', 'POS Staff'])
+			->group_start()
+				->where_in('acctStat', ['', 'active', 'Active'])
+				->or_where('acctStat IS NULL', null, false)
+			->group_end()
+			->order_by('lName', 'ASC')
+			->order_by('fName', 'ASC')
+			->get()
+			->result();
+	}
+
 	//Annual Goals
 	function getAnnualGoals($settingsID)
 	{

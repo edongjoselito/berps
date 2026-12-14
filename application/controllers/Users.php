@@ -42,6 +42,7 @@ class Users extends CI_Controller
         }
 
         $data['canManagePosRoles'] = $this->_can_manage_pos_roles();
+        $data['workspaceAccountType'] = $this->_get_current_workspace_account_type() ?: 'company';
         $data['users_notice'] = $this->session->userdata('users_notice');
         $data['users_notice_type'] = $this->session->userdata('users_notice_type');
         $data['reset_password_display'] = $this->session->userdata('reset_password_display');
@@ -94,7 +95,7 @@ class Users extends CI_Controller
             }
 
             if ($this->_is_pos_role($position) && !$this->_can_manage_pos_roles()) {
-                $this->session->set_flashdata('users_error', 'POS roles are available only when Package 4: POS is enabled for this company.');
+                $this->session->set_flashdata('users_error', 'POS roles are available only when Package 4: POS is enabled for this workspace.');
                 redirect('users');
                 return;
             }
@@ -110,7 +111,7 @@ class Users extends CI_Controller
                 'avatar'     => $this->input->post('avatar'),
                 'acctStat'   => $this->input->post('acctStat'),
                 'settingsID' => $this->session->userdata('settingsID'),
-                'account_type' => 'company'
+                'account_type' => $this->_get_current_workspace_account_type() ?: 'company'
             ];
             $this->User_model->insert($data);
             redirect('users');
@@ -120,7 +121,7 @@ class Users extends CI_Controller
 
     public function edit($id)
     {
-        $data['user'] = $this->_get_manageable_company_user($id);
+        $data['user'] = $this->_get_manageable_workspace_user($id);
         if (!$data['user']) {
             return;
         }
@@ -131,7 +132,7 @@ class Users extends CI_Controller
             $existingPosition = isset($currentUser->position) ? (string) $currentUser->position : '';
 
             if ($currentLevel === 'admin' && strtolower(trim($existingPosition)) === 'admin') {
-                $this->session->set_flashdata('users_error', 'Company administrator accounts are managed by the Super Administrator.');
+                $this->session->set_flashdata('users_error', 'Administrator or workspace-owner accounts cannot be managed from this page.');
                 redirect('users');
                 return;
             }
@@ -165,7 +166,7 @@ class Users extends CI_Controller
                 && !$this->_can_manage_pos_roles()
                 && !$this->_is_pos_role($existingPosition)
             ) {
-                $this->session->set_flashdata('users_error', 'POS roles are available only when Package 4: POS is enabled for this company.');
+                $this->session->set_flashdata('users_error', 'POS roles are available only when Package 4: POS is enabled for this workspace.');
                 redirect('users');
                 return;
             }
@@ -199,13 +200,13 @@ class Users extends CI_Controller
 
     public function delete($id)
     {
-        $user = $this->_get_manageable_company_user($id);
+        $user = $this->_get_manageable_workspace_user($id);
         if (!$user) {
             return;
         }
 
         if (strtolower(trim((string) ($user->position ?? ''))) === 'admin') {
-            $this->session->set_flashdata('users_error', 'Company administrator accounts are managed by the Super Administrator.');
+            $this->session->set_flashdata('users_error', 'Administrator or workspace-owner accounts cannot be managed from this page.');
             redirect('users');
             return;
         }
@@ -284,14 +285,14 @@ class Users extends CI_Controller
 
     public function reset_password($id)
     {
-        $user = $this->_get_manageable_company_user($id);
+        $user = $this->_get_manageable_workspace_user($id);
 
         if (!$user) {
             return;
         }
 
         if (strtolower(trim((string) ($user->position ?? ''))) === 'admin') {
-            $this->session->set_flashdata('users_error', 'Company administrator accounts are managed by the Super Administrator.');
+            $this->session->set_flashdata('users_error', 'Administrator or workspace-owner accounts cannot be managed from this page.');
             return redirect('users');
         }
 
@@ -432,6 +433,28 @@ class Users extends CI_Controller
         $this->session->set_userdata('users_notice_type', $type === 'error' ? 'error' : 'success');
     }
 
+    private function _get_current_workspace_account_type()
+    {
+        if (!$this->db->field_exists('account_type', 'pos_settings')) {
+            return 'company';
+        }
+
+        $settingsID = (int) $this->session->userdata('settingsID');
+        if ($settingsID <= 0) {
+            return null;
+        }
+
+        $workspace = $this->db
+            ->select('account_type')
+            ->where('settingsID', $settingsID)
+            ->limit(1)
+            ->get('pos_settings')
+            ->row();
+
+        $accountType = strtolower(trim((string) ($workspace->account_type ?? '')));
+        return $accountType !== '' ? $accountType : null;
+    }
+
     private function _can_manage_users()
     {
         $level = strtolower((string) $this->session->userdata('level'));
@@ -443,14 +466,10 @@ class Users extends CI_Controller
             return true;
         }
 
-        $settingsID = (int) $this->session->userdata('settingsID');
-        return $this->db
-            ->where('settingsID', $settingsID)
-            ->where('account_type', 'company')
-            ->count_all_results('pos_settings') === 1;
+        return in_array($this->_get_current_workspace_account_type(), ['company', 'individual'], true);
     }
 
-    private function _get_manageable_company_user($userId)
+    private function _get_manageable_workspace_user($userId)
     {
         $settingsID = (int) $this->session->userdata('settingsID');
         $user = $this->User_model->get_by_id_and_settings((int) $userId, $settingsID);
@@ -459,7 +478,7 @@ class Users extends CI_Controller
             return $user;
         }
 
-        $this->session->set_flashdata('users_error', 'User not found in your company.');
+        $this->session->set_flashdata('users_error', 'User not found in your workspace.');
         redirect('users');
         return null;
     }

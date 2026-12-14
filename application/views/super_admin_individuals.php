@@ -66,7 +66,7 @@ foreach ($individuals as $individual) {
                 <section class="signup-hero">
                     <div>
                         <h1>Individual Signups</h1>
-                        <p>Public self-signups are kept here, separate from company administrators and company users.</p>
+                        <p>Public self-signups are kept here, separate from company accounts and their users.</p>
                     </div>
                     <div class="signup-summary">
                         <div class="summary-pill"><strong><?= number_format(count($individuals)); ?></strong><span>Total signups</span></div>
@@ -79,7 +79,7 @@ foreach ($individuals as $individual) {
                     <div class="panel-head">
                         <div>
                             <h4 class="mb-1">Individual Accounts</h4>
-                            <p class="text-muted mb-0">These accounts own one personal workspace and cannot create company users.</p>
+                            <p class="text-muted mb-0">These accounts own one personal workspace and can manage users inside that workspace.</p>
                         </div>
                         <div class="search-box">
                             <i class="mdi mdi-magnify"></i>
