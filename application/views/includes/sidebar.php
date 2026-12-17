@@ -62,6 +62,13 @@ $__showExpensesMenu = $__sidebarHasFeature(array('expenses'));
 $__showPosMenu = $__sidebarHasFeature(array('pos'));
 $__showAttendanceMenu = !$__hasCompanyFeatureRestrictions || $__showPayrollMenu;
 
+// Owners of workspaces on a trial or subscription can pay from the menu.
+$__showSubscriptionMenu = false;
+if ($__sidebarLevel === 'admin') {
+    $__sidebarCi->load->model('Subscription_model');
+    $__showSubscriptionMenu = $__sidebarCi->Subscription_model->get_state($__sidebarSettingsId)['status'] !== 'unlimited';
+}
+
 // Brand block: role-specific home link (pageant-style sidebar brand).
 switch ($__sidebarLevel) {
     case 'system administrator':
@@ -369,6 +376,15 @@ switch ($__sidebarLevel) {
                             <li> <a href="<?= base_url(); ?>Users/">User's List</a> </li>
                         </ul>
                     </li>
+
+                    <?php if ($__showSubscriptionMenu): ?>
+                    <li>
+                        <a href="<?= site_url('Subscription'); ?>">
+                            <i class="ph ph-credit-card"></i>
+                            <span> Subscription </span>
+                        </a>
+                    </li>
+                    <?php endif; ?>
 
                 </ul>
 

@@ -49,6 +49,8 @@ foreach ($individuals as $individual) {
     .individual-signups-page .status-inactive { color: #991b1b; background: #fee2e2; }
     .individual-signups-page .empty-state { padding: 54px 20px; color: #64748b; text-align: center; }
     .individual-signups-page .empty-state i { display: block; margin-bottom: 8px; color: #cbd5e1; font-size: 2.5rem; }
+    .individual-signups-page .settings-form { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; padding: 20px; }
+    .individual-signups-page .settings-form .form-group { width: 200px; margin: 0; }
     @media (max-width: 767px) {
         .individual-signups-page .signup-hero { padding: 22px 18px; }
         .individual-signups-page .table-responsive table { min-width: 760px; }
@@ -75,6 +77,26 @@ foreach ($individuals as $individual) {
                     </div>
                 </section>
 
+                <section class="panel mb-3">
+                    <div class="panel-head">
+                        <div>
+                            <h4 class="mb-1">Default Free Trial &amp; Price</h4>
+                            <p class="text-muted mb-0">Used for everyone unless you set a different price or date for one account with Edit plan below. Trial days apply to new signups only. If the price is 0, accounts without their own price cannot pay online.</p>
+                        </div>
+                    </div>
+                    <form class="settings-form" id="subscriptionSettingsForm">
+                        <div class="form-group">
+                            <label for="trialDays">Free trial (days)</label>
+                            <input type="number" class="form-control" id="trialDays" name="trial_days" min="1" max="<?= Subscription_model::MAX_TRIAL_DAYS; ?>" step="1" value="<?= (int) $subscriptionSettings['trial_days']; ?>" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="monthlyPrice">Price per month (PHP)</label>
+                            <input type="number" class="form-control" id="monthlyPrice" name="monthly_price" min="0" max="1000000" step="0.01" value="<?= htmlspecialchars(number_format($subscriptionSettings['monthly_price'], 2, '.', ''), ENT_QUOTES, 'UTF-8'); ?>" required>
+                        </div>
+                        <button type="submit" class="btn btn-primary">Save settings</button>
+                    </form>
+                </section>
+
                 <section class="panel">
                     <div class="panel-head">
                         <div>
@@ -96,6 +118,8 @@ foreach ($individuals as $individual) {
                                     <th>Personal Workspace</th>
                                     <th>Signed Up</th>
                                     <th>Status</th>
+                                    <th>Access</th>
+                                    <th>Price / month</th>
                                     <th class="text-right">Action</th>
                                 </tr>
                             </thead>
@@ -108,6 +132,9 @@ foreach ($individuals as $individual) {
                                 $status = strtolower(trim((string) ($individual->acctStat ?? 'pending')));
                                 $statusClass = $status === 'active' ? 'status-active' : ($status === 'inactive' ? 'status-inactive' : 'status-pending');
                                 $nextStatus = $status === 'active' ? 'inactive' : 'active';
+                                $access = $individual->access;
+                                $accessLabels = array('unlimited' => 'No limit', 'trial' => 'Free trial', 'subscribed' => 'Subscribed', 'expired' => 'Expired');
+                                $accessClasses = array('unlimited' => 'status-active', 'trial' => 'status-pending', 'subscribed' => 'status-active', 'expired' => 'status-inactive');
                                 $signupTimestamp = !empty($individual->signup_date) ? strtotime((string) $individual->signup_date) : false;
                                 ?>
                                 <tr data-search="<?= htmlspecialchars(strtolower($fullName . ' ' . $email . ' ' . $workspaceName), ENT_QUOTES, 'UTF-8'); ?>">
@@ -121,7 +148,30 @@ foreach ($individuals as $individual) {
                                     </td>
                                     <td><?= $signupTimestamp ? htmlspecialchars(date('M j, Y g:i A', $signupTimestamp), ENT_QUOTES, 'UTF-8') : '—'; ?></td>
                                     <td><span class="status-badge <?= $statusClass; ?>"><?= htmlspecialchars(ucfirst($status !== '' ? $status : 'pending'), ENT_QUOTES, 'UTF-8'); ?></span></td>
-                                    <td class="text-right">
+                                    <td>
+                                        <span class="status-badge <?= $accessClasses[$access['status']]; ?>"><?= $accessLabels[$access['status']]; ?></span>
+                                        <?php if ($access['access_ends_at'] !== null): ?>
+                                        <div class="workspace-meta"><?= $access['is_locked'] ? 'Ended' : 'Until'; ?> <?= date('M j, Y', strtotime($access['access_ends_at'])); ?></div>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="text-nowrap">
+                                        <?php $ownPrice = $individual->subscription_price; ?>
+                                        <?php if ($access['status'] === 'unlimited'): ?>
+                                        &mdash;
+                                        <?php else: ?>
+                                        &#8369;<?= number_format((float) ($ownPrice ?? $subscriptionSettings['monthly_price']), 2); ?>
+                                        <div class="workspace-meta"><?= $ownPrice !== null ? 'Own price' : 'Default'; ?></div>
+                                        <?php endif; ?>
+                                    </td>
+                                    <td class="text-right text-nowrap">
+                                        <button type="button" class="btn btn-sm btn-outline-primary edit-individual-access"
+                                            data-settings-id="<?= (int) ($individual->settingsID ?? 0); ?>"
+                                            data-name="<?= htmlspecialchars($fullName !== '' ? $fullName : $email, ENT_QUOTES, 'UTF-8'); ?>"
+                                            data-trial-ends="<?= htmlspecialchars(substr((string) $individual->trial_ends_at, 0, 10), ENT_QUOTES, 'UTF-8'); ?>"
+                                            data-subscription-ends="<?= htmlspecialchars(substr((string) $individual->subscription_ends_at, 0, 10), ENT_QUOTES, 'UTF-8'); ?>"
+                                            data-price="<?= htmlspecialchars((string) $individual->subscription_price, ENT_QUOTES, 'UTF-8'); ?>">
+                                            Edit plan
+                                        </button>
                                         <button type="button" class="btn btn-sm <?= $nextStatus === 'active' ? 'btn-success' : 'btn-outline-danger'; ?> update-individual-status" data-user-id="<?= (int) ($individual->user_id ?? 0); ?>" data-status="<?= $nextStatus; ?>">
                                             <?= $nextStatus === 'active' ? 'Activate' : 'Deactivate'; ?>
                                         </button>
@@ -135,9 +185,74 @@ foreach ($individuals as $individual) {
                     <div class="empty-state"><i class="mdi mdi-account-search-outline"></i>No individual signups yet.</div>
                     <?php endif; ?>
                 </section>
+
+                <section class="panel mt-3">
+                    <div class="panel-head">
+                        <div>
+                            <h4 class="mb-1">Subscription Payments</h4>
+                            <p class="text-muted mb-0">Payments received online, newest first. Access is extended automatically.</p>
+                        </div>
+                    </div>
+                    <?php if ($subscriptionPayments): ?>
+                    <div class="table-responsive">
+                        <table class="table table-hover mb-0" id="subscriptionPaymentsTable">
+                            <thead class="thead-light">
+                                <tr><th>Paid</th><th>Individual</th><th>Reference</th><th class="text-right">Amount</th></tr>
+                            </thead>
+                            <tbody>
+                            <?php foreach ($subscriptionPayments as $payment): ?>
+                                <tr>
+                                    <td><?= date('M j, Y g:i A', strtotime((string) $payment->paid_at)); ?></td>
+                                    <td>
+                                        <div class="identity-name"><?= htmlspecialchars((string) $payment->Customer, ENT_QUOTES, 'UTF-8'); ?></div>
+                                        <div class="workspace-meta">Settings ID: <?= (int) $payment->settingsID; ?></div>
+                                    </td>
+                                    <td><?= htmlspecialchars((string) ($payment->paymongo_payment_id ?: 'OP-' . $payment->id), ENT_QUOTES, 'UTF-8'); ?></td>
+                                    <td class="text-right">&#8369;<?= number_format((float) $payment->amount, 2); ?></td>
+                                </tr>
+                            <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    </div>
+                    <?php else: ?>
+                    <div class="empty-state">No subscription payments yet.</div>
+                    <?php endif; ?>
+                </section>
             </div>
         </div>
         <?php include('includes/footer.php'); ?>
+    </div>
+</div>
+
+<div class="modal fade" id="accessModal" tabindex="-1" role="dialog" aria-labelledby="accessModalTitle" aria-hidden="true">
+    <div class="modal-dialog" role="document">
+        <form class="modal-content" id="accessForm">
+            <div class="modal-header">
+                <h5 class="modal-title" id="accessModalTitle">Edit plan</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close">&times;</button>
+            </div>
+            <div class="modal-body">
+                <input type="hidden" name="settingsID" id="accessSettingsID">
+                <div class="form-group">
+                    <label for="accessTrialEnds">Free trial ends on</label>
+                    <input type="date" class="form-control" name="trial_ends_on" id="accessTrialEnds">
+                </div>
+                <div class="form-group">
+                    <label for="accessSubscriptionEnds">Subscription ends on</label>
+                    <input type="date" class="form-control" name="subscription_ends_on" id="accessSubscriptionEnds">
+                </div>
+                <p class="text-muted">The workspace stays open until the later date. Leave both empty for access with no limit.</p>
+                <div class="form-group mb-0">
+                    <label for="accessPrice">Price per month for this account (PHP)</label>
+                    <input type="number" class="form-control" name="subscription_price" id="accessPrice" min="1" max="1000000" step="0.01" placeholder="Default: <?= htmlspecialchars(number_format($subscriptionSettings['monthly_price'], 2), ENT_QUOTES, 'UTF-8'); ?>">
+                    <small class="form-text text-muted">Leave empty to use the default price.</small>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-light" data-dismiss="modal">Cancel</button>
+                <button type="submit" class="btn btn-primary">Save plan</button>
+            </div>
+        </form>
     </div>
 </div>
 
@@ -155,6 +270,46 @@ document.addEventListener('DOMContentLoaded', function () {
             });
         });
     }
+
+    function postForm(form, url, onSuccess) {
+        const button = $(form).find('[type="submit"]').prop('disabled', true);
+        $.post(url, $(form).serialize(), function (response) {
+            if (response.success) {
+                onSuccess(response);
+                return;
+            }
+            alert(response.message || 'Unable to save.');
+        }, 'json').fail(function () {
+            alert('Unable to save.');
+        }).always(function () {
+            button.prop('disabled', false);
+        });
+    }
+
+    $('#subscriptionSettingsForm').on('submit', function (event) {
+        event.preventDefault();
+        postForm(this, '<?= site_url('Page/saveSubscriptionSettings'); ?>', function (response) {
+            alert(response.message);
+            window.location.reload();
+        });
+    });
+
+    $(document).on('click', '.edit-individual-access', function () {
+        const button = $(this);
+        $('#accessModalTitle').text('Edit plan for ' + button.attr('data-name'));
+        $('#accessSettingsID').val(button.attr('data-settings-id'));
+        $('#accessTrialEnds').val(button.attr('data-trial-ends'));
+        $('#accessSubscriptionEnds').val(button.attr('data-subscription-ends'));
+        $('#accessPrice').val(button.attr('data-price'));
+        $('#accessModal').modal('show');
+    });
+
+    $('#accessForm').on('submit', function (event) {
+        event.preventDefault();
+        postForm(this, '<?= site_url('Page/saveIndividualAccess'); ?>', function () {
+            window.location.reload();
+        });
+    });
 
     $(document).on('click', '.update-individual-status', function () {
         const button = $(this);

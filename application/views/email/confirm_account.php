@@ -78,11 +78,12 @@
         </div>
         <div class="content">
             <h2>Welcome to BERPS!</h2>
-            <p>Hi <?= htmlspecialchars($username, ENT_QUOTES, 'UTF-8'); ?>,</p>
+            <p>Hi <?= htmlspecialchars($first_name, ENT_QUOTES, 'UTF-8'); ?>,</p>
             <p>Thank you for signing up for BERPS. We're excited to have you on board!</p>
             <p>To complete your registration and activate your account, please click the button below to confirm your email address:</p>
             <p style="text-align: center;">
-                <a href="<?= $confirmation_link; ?>" class="button">Confirm My Account</a>
+                <?php // Inline colors: Gmail replaces link colors that come from the <style> block. ?>
+                <a href="<?= $confirmation_link; ?>" class="button" style="background-color: #1b5ed6; color: #ffffff !important; text-decoration: none;"><span style="color: #ffffff;">Confirm My Account</span></a>
             </p>
             <p>Or copy and paste this link into your browser:</p>
             <p style="word-break: break-all; color: #1b5ed6; font-size: 14px;"><?= $confirmation_link; ?></p>
@@ -91,7 +92,7 @@
         </div>
         <div class="footer">
             <p>&copy; <?= date('Y'); ?> BERPS. All rights reserved.</p>
-            <p>Need help? <a href="#">Contact Support</a></p>
+            <p>Need help? <a href="mailto:support@berps.online">Contact Support</a></p>
         </div>
     </div>
 </body>

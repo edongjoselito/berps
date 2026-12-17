@@ -27,3 +27,11 @@ $hook['post_controller_constructor'][] = array(
 	'filename' => 'TimezoneHook.php',
 	'filepath' => 'hooks',
 );
+
+// Lock workspaces whose free trial or subscription has ended
+$hook['post_controller_constructor'][] = array(
+	'class'    => 'SubscriptionHook',
+	'function' => 'enforce',
+	'filename' => 'SubscriptionHook.php',
+	'filepath' => 'hooks',
+);

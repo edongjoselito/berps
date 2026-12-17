@@ -216,6 +216,7 @@
             border-radius: var(--berps-radius-md);
             margin-bottom: 20px;
             font-size: 14px;
+            overflow-wrap: anywhere;
         }
 
         .alert-error {
@@ -295,6 +296,11 @@
                 <div class="signup-header">
                     <h1>Create your BERPS account</h1>
                     <p>Create an individual workspace for your own BERPS account. Company accounts are created by the BERPS Super Administrator.</p>
+                    <?php $trialDays = (int) $subscriptionSettings['trial_days']; ?>
+                    <p style="margin-top: 12px; color: var(--text); font-weight: 600;">
+                        Free for <?= $trialDays; ?> day<?= $trialDays === 1 ? '' : 's'; ?>, no payment needed.
+                        After that, subscribe<?= $subscriptionSettings['monthly_price'] > 0 ? ' for &#8369;' . number_format($subscriptionSettings['monthly_price'], 2) . ' a month' : ''; ?> to keep using your workspace.
+                    </p>
                 </div>
                 
                 <?php if ($this->session->flashdata('signup_error')): ?>

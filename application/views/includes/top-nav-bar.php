@@ -90,6 +90,21 @@ $topNavHasFeature = function ($featureKeys) use ($topNavHasCompanyFeatureRestric
 $showTopNavSupport = $topNavHasFeature(array('support'));
 $showTopNavCalendar = $topNavHasFeature(array('calendar'));
 $showTopNavAnnualGoals = $topNavHasFeature(array('tasks'));
+
+// Owners see their remaining trial days, and a reminder in the last week of a
+// paid month.
+$topNavAccessNotice = '';
+if ($levelLower === 'admin') {
+    $topNavCI =& get_instance();
+    $topNavCI->load->model('Subscription_model');
+    $topNavAccess = $topNavCI->Subscription_model->get_state($this->session->userdata('settingsID'));
+    $topNavDaysLeft = $topNavAccess['days_left'] . ' day' . ($topNavAccess['days_left'] === 1 ? '' : 's');
+    if ($topNavAccess['status'] === 'trial') {
+        $topNavAccessNotice = 'Free trial: ' . $topNavDaysLeft . ' left';
+    } elseif ($topNavAccess['status'] === 'subscribed' && $topNavAccess['days_left'] <= 7) {
+        $topNavAccessNotice = 'Subscription ends in ' . $topNavDaysLeft;
+    }
+}
 ?>
 <div class="navbar-custom">
     <div class="berps-topbar-left">
@@ -100,6 +115,13 @@ $showTopNavAnnualGoals = $topNavHasFeature(array('tasks'));
     </div>
 
     <ul class="list-unstyled topnav-menu mb-0">
+        <?php if ($topNavAccessNotice !== ''): ?>
+            <li>
+                <a class="nav-link" href="<?= site_url('Subscription'); ?>" title="View subscription">
+                    <span class="badge p-2" style="background: var(--berps-primary); color: #fff;"><?= htmlspecialchars($topNavAccessNotice, ENT_QUOTES, 'UTF-8'); ?><span class="d-none d-md-inline"> &middot; <u>Subscribe</u></span></span>
+                </a>
+            </li>
+        <?php endif; ?>
         <?php if ($this->session->userdata('level') !== 'Student'): ?>
             <?php if (!$isClientPortalUser): ?>
                 <?php $__level = (string) $this->session->userdata('level'); ?>

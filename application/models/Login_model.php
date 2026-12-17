@@ -398,4 +398,175 @@ class Login_model extends CI_Model
         $query = "insert into sur_d1 values('0',$d1_answer)";
         $this->db->query($query);
     }
+
+    /** Columns needed by self-signup. Run before opening a transaction. */
+    public function ensure_signup_schema()
+    {
+        if (!$this->db->field_exists('account_type', 'users')) {
+            $this->db->query("ALTER TABLE `users` ADD COLUMN `account_type` varchar(20) NOT NULL DEFAULT 'company' AFTER `settingsID`");
+        }
+
+        $columns = array(
+            'BusinessName' => "ALTER TABLE `pos_settings` ADD COLUMN `BusinessName` varchar(150) DEFAULT NULL AFTER `CompName`",
+            'CompEmail' => "ALTER TABLE `pos_settings` ADD COLUMN `CompEmail` varchar(100) DEFAULT NULL AFTER `CompAddress`",
+            'account_type' => "ALTER TABLE `pos_settings` ADD COLUMN `account_type` varchar(20) NOT NULL DEFAULT 'company' AFTER `settingsID`",
+            'package_id' => "ALTER TABLE `pos_settings` ADD COLUMN `package_id` tinyint(3) unsigned DEFAULT NULL",
+            'package_ids' => "ALTER TABLE `pos_settings` ADD COLUMN `package_ids` varchar(255) DEFAULT NULL AFTER `package_id`",
+        );
+
+        foreach ($columns as $column => $sql) {
+            if (!$this->db->field_exists($column, 'pos_settings')) {
+                $this->db->query($sql);
+            }
+        }
+
+        $this->load->model('Subscription_model');
+        $this->Subscription_model->ensure_schema();
+    }
+
+    /**
+     * Create the personal workspace for a web or mobile self-signup: Task
+     * Management package, on the free trial. Call inside a transaction, after
+     * ensure_signup_schema(). Returns the new settingsID, or 0 on failure.
+     */
+    public function create_individual_workspace($fName, $lName, $email)
+    {
+        $this->load->model('Subscription_model');
+        $package = '2';
+        $workspaceName = trim($fName . ' ' . $lName);
+        $settingsID = $this->_next_signup_settings_id();
+        $settingsData = array(
+            'settingsID' => $settingsID,
+            'CompName' => $workspaceName . ' - Individual',
+            'BusinessName' => $workspaceName,
+            'CompEmail' => $email,
+            'account_type' => 'individual',
+            'package_id' => (int) $package,
+            'package_ids' => $package,
+            'trial_ends_at' => $this->Subscription_model->new_trial_end(),
+        );
+
+        if ($this->db->field_exists('created_at', 'pos_settings')) {
+            $settingsData['created_at'] = date('Y-m-d H:i:s');
+        }
+
+        if (!$this->db->insert('pos_settings', $settingsData)) {
+            return 0;
+        }
+
+        $this->_applyPackageFeatures($settingsID, $package);
+
+        return $settingsID;
+    }
+
+    private function _next_signup_settings_id()
+    {
+        $maxSettingsID = 0;
+        $tables = $this->db->query("
+            SELECT TABLE_NAME
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND COLUMN_NAME = 'settingsID'
+        ")->result();
+
+        foreach ($tables as $table) {
+            $tableName = (string) ($table->TABLE_NAME ?? '');
+            if ($tableName === '') {
+                continue;
+            }
+
+            $row = $this->db->select_max('settingsID', 'max_settings_id')->get($tableName)->row();
+            $maxSettingsID = max($maxSettingsID, (int) ($row->max_settings_id ?? 0));
+        }
+
+        return $maxSettingsID + 1;
+    }
+
+    private function _applyPackageFeatures($settingsID, $packageId)
+    {
+        $settingsID = (int) $settingsID;
+        
+        if ($settingsID <= 0) {
+            return false;
+        }
+
+        // Define package features
+        $packages = array(
+            1 => array('invoice', 'deliveries', 'expenses', 'job_order', 'projects', 'support', 'tasks', 'notes', 'calendar'),
+            2 => array('tasks', 'notes', 'calendar'),
+            3 => array('payroll', 'employee_payroll', 'salary_computation', 'payroll_reports', 'notes'),
+            4 => array('pos', 'notes'),
+        );
+
+        // Handle "all" package
+        if ($packageId === 'all') {
+            // Combine all features from all packages
+            $features = array();
+            foreach ($packages as $pkgFeatures) {
+                $features = array_merge($features, $pkgFeatures);
+            }
+            $features = array_unique($features); // Remove duplicates
+        } else {
+            $packageId = (int) $packageId;
+            if ($packageId <= 0 || !isset($packages[$packageId])) {
+                return false;
+            }
+            $features = $packages[$packageId];
+        }
+        
+        // Feature catalog
+        $catalog = array(
+            'invoice' => 'Invoice Management',
+            'deliveries' => 'Deliveries Management',
+            'expenses' => 'Expenses Tracker',
+            'job_order' => 'Job Order Management',
+            'pos' => 'Point of Sale (POS)',
+            'projects' => 'Project Management',
+            'support' => 'Customer Support',
+            'tasks' => 'Task Management',
+            'notes' => 'Notes Module',
+            'calendar' => 'Calendar & Scheduling',
+            'payroll' => 'Payroll Processing',
+            'employee_payroll' => 'Employee Payroll Records',
+            'salary_computation' => 'Salary Computation',
+            'payroll_reports' => 'Payroll Reports',
+        );
+
+        // Ensure company_features table exists
+        if (!$this->db->table_exists('company_features')) {
+            $this->db->query("
+                CREATE TABLE IF NOT EXISTS `company_features` (
+                  `id` int(11) UNSIGNED NOT NULL AUTO_INCREMENT,
+                  `settingsID` int(11) NOT NULL,
+                  `feature_key` varchar(100) NOT NULL,
+                  `feature_name` varchar(255) NOT NULL,
+                  `is_enabled` tinyint(1) NOT NULL DEFAULT 1,
+                  `created_at` datetime DEFAULT NULL,
+                  PRIMARY KEY (`id`),
+                  KEY `idx_company_features_settings` (`settingsID`),
+                  KEY `idx_company_features_key` (`feature_key`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            ");
+        }
+
+        // Clear existing features for this company
+        $this->db->where('settingsID', $settingsID);
+        $this->db->delete('company_features');
+
+        // Insert new features
+        $timestamp = date('Y-m-d H:i:s');
+        foreach ($features as $featureKey) {
+            if (isset($catalog[$featureKey])) {
+                $this->db->insert('company_features', array(
+                    'settingsID' => $settingsID,
+                    'feature_key' => $featureKey,
+                    'feature_name' => $catalog[$featureKey],
+                    'is_enabled' => 1,
+                    'created_at' => $timestamp,
+                ));
+            }
+        }
+
+        return true;
+    }
 }

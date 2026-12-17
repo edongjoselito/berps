@@ -146,9 +146,8 @@ class MobileAuth extends CI_Controller
         }
 
         $this->_ensure_confirmation_columns();
+        $this->Login_model->ensure_signup_schema();
 
-        // Mirror the web signup flow: new self-service accounts are company
-        // admins on the Task Management package (settingsID 6, package 2).
         $existingEmail = $this->db->where('email', $email)->get('users')->row();
         if ($existingEmail) {
             return mobile_json([
@@ -165,7 +164,9 @@ class MobileAuth extends CI_Controller
             ], 409);
         }
 
-        $settingsID        = 6;
+        // Same as the web signup: a personal workspace on the free trial.
+        $this->db->trans_begin();
+        $settingsID        = $this->Login_model->create_individual_workspace($firstName, $lastName, $email);
         $confirmationToken = bin2hex(random_bytes(32));
         $tokenExpiry       = date('Y-m-d H:i:s', strtotime('+24 hours'));
 
@@ -178,6 +179,7 @@ class MobileAuth extends CI_Controller
             'position'                  => 'Admin',
             'acctStat'                  => 'Pending',
             'settingsID'                => $settingsID,
+            'account_type'              => 'individual',
             'confirmation_token'        => $confirmationToken,
             'confirmation_token_expiry' => $tokenExpiry,
         ];
@@ -185,16 +187,20 @@ class MobileAuth extends CI_Controller
             $userData['created_at'] = date('Y-m-d H:i:s');
         }
 
-        $this->db->insert('users', $userData);
-        $userID = (int) $this->db->insert_id();
-        if ($userID <= 0) {
+        $userID = 0;
+        if ($settingsID > 0 && $this->db->insert('users', $userData)) {
+            $userID = (int) $this->db->insert_id();
+        }
+        if ($userID <= 0 || !$this->db->trans_status()) {
+            $this->db->trans_rollback();
             return mobile_json([
                 'ok'      => false,
                 'message' => 'Failed to create your account. Please try again.',
             ], 500);
         }
+        $this->db->trans_commit();
 
-        $emailSent = $this->_send_confirmation_email($email, $email, $confirmationToken);
+        $emailSent = $this->_send_confirmation_email($email, $firstName, $confirmationToken);
 
         return mobile_json([
             'ok'           => true,
@@ -389,7 +395,7 @@ class MobileAuth extends CI_Controller
         }
     }
 
-    private function _send_confirmation_email($email, $username, $token)
+    private function _send_confirmation_email($email, $firstName, $token)
     {
         try {
             $this->load->library('email');
@@ -397,7 +403,7 @@ class MobileAuth extends CI_Controller
 
             $confirmationLink = site_url('Login/confirm/' . $token);
             $message = $this->load->view('email/confirm_account', [
-                'username'          => $username,
+                'first_name'        => $firstName,
                 'confirmation_link' => $confirmationLink,
             ], true);
 

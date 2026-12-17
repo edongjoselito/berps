@@ -32,52 +32,8 @@ class PayMongo extends CI_Controller
             'api_base' => 'https://api.paymongo.com/v1',
         ]);
         date_default_timezone_set('Asia/Manila');
-        $this->_ensureOnlinePaymentTable();
-    }
-
-    private function _ensureOnlinePaymentTable()
-    {
-        if ($this->db->table_exists('online_payment')) {
-            return;
-        }
-
-        $this->db->query("
-            CREATE TABLE `online_payment` (
-              `id` INT(11) NOT NULL AUTO_INCREMENT,
-              `settingsID` INT(11) NOT NULL,
-              `orderID` INT(11) DEFAULT NULL,
-              `InvoiceNo` VARCHAR(100) DEFAULT NULL,
-              `CustID` VARCHAR(100) DEFAULT NULL,
-              `Customer` VARCHAR(255) DEFAULT NULL,
-              `provider` VARCHAR(50) NOT NULL DEFAULT 'paymongo',
-              `payment_method` VARCHAR(50) DEFAULT 'qrph',
-              `amount` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
-              `currency` VARCHAR(10) NOT NULL DEFAULT 'PHP',
-              `source_id` VARCHAR(255) DEFAULT NULL,
-              `payment_intent_id` VARCHAR(255) DEFAULT NULL,
-              `payment_method_id` VARCHAR(255) DEFAULT NULL,
-              `checkout_id` VARCHAR(255) DEFAULT NULL,
-              `checkout_url` TEXT DEFAULT NULL,
-              `qr_code_url` TEXT DEFAULT NULL,
-              `qr_code_data` LONGTEXT DEFAULT NULL,
-              `status` VARCHAR(50) NOT NULL DEFAULT 'pending',
-              `paymongo_payment_id` VARCHAR(255) DEFAULT NULL,
-              `paid_at` DATETIME DEFAULT NULL,
-              `expires_at` DATETIME DEFAULT NULL,
-              `reference_no` VARCHAR(255) DEFAULT NULL,
-              `raw_create_response` LONGTEXT DEFAULT NULL,
-              `raw_webhook_payload` LONGTEXT DEFAULT NULL,
-              `client_ip` VARCHAR(64) DEFAULT NULL,
-              `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-              `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-              PRIMARY KEY (`id`),
-              KEY `idx_online_payment_invoice` (`settingsID`, `InvoiceNo`),
-              KEY `idx_online_payment_order` (`settingsID`, `orderID`),
-              KEY `idx_online_payment_source` (`source_id`),
-              KEY `idx_online_payment_intent` (`payment_intent_id`),
-              KEY `idx_online_payment_status` (`status`)
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
-        ");
+        $this->load->model('Subscription_model');
+        $this->Subscription_model->ensure_schema();
     }
 
     // ---------------------------------------------------------------------
@@ -139,71 +95,118 @@ class PayMongo extends CI_Controller
         $onlinePaymentId = (int) $this->db->insert_id();
 
         $customerName = trim((string) ($invoice->Customer ?? ''));
-        $amountInCents = (int) round($balance * 100);
 
+        return $this->_json($this->_startQrPhPayment(
+            $onlinePaymentId,
+            $balance,
+            $customerName !== '' ? $customerName : 'Customer',
+            'INV ' . ($invoice->InvoiceNo ?? $onlinePaymentId),
+            base_url('PayMongo/return_page/' . $onlinePaymentId . '?result=success')
+        ));
+    }
+
+    /**
+     * POST PayMongo/createSubscriptionCheckout
+     * Starts a QR Ph payment for one month of BERPS for the signed-in owner's
+     * workspace. The price always comes from what the super admin has set.
+     */
+    public function createSubscriptionCheckout()
+    {
+        $this->_requireLoggedIn();
+
+        if ($this->input->method() !== 'post') {
+            $this->output->set_status_header(405);
+            return $this->_json(array('ok' => false, 'error' => 'Method not allowed.'));
+        }
+
+        if ($this->session->userdata('level') !== 'Admin') {
+            return $this->_json(array('ok' => false, 'error' => 'Only the workspace owner can subscribe.'));
+        }
+
+        $settingsID = (int) $this->session->userdata('settingsID');
+        $state = $this->Subscription_model->get_state($settingsID);
+        if ($state['status'] === 'unlimited') {
+            return $this->_json(array('ok' => false, 'error' => 'This workspace does not need a subscription.'));
+        }
+
+        $monthlyPrice = $this->Subscription_model->get_monthly_price($settingsID);
+        $secret = trim((string) $this->config->item('paymongo_secret_key', 'paymongo'));
+        if ($monthlyPrice <= 0 || $secret === '' || strpos($secret, 'REPLACE_ME') !== false) {
+            return $this->_json(array('ok' => false, 'error' => 'Online payment is not available yet. Please contact support@berps.online.'));
+        }
+
+        $workspace = $this->db
+            ->select('BusinessName, CompName')
+            ->where('settingsID', $settingsID)
+            ->get('pos_settings')
+            ->row();
+        $customerName = trim((string) (($workspace->BusinessName ?? '') ?: ($workspace->CompName ?? '')));
+        $customerName = $customerName !== '' ? $customerName : 'Customer';
+
+        $this->db->insert('online_payment', array(
+            'settingsID'     => $settingsID,
+            'purpose'        => 'subscription',
+            'Customer'       => $customerName,
+            'provider'       => 'paymongo',
+            'payment_method' => 'qrph',
+            'amount'         => $monthlyPrice,
+            'currency'       => 'PHP',
+            'status'         => 'pending',
+            'client_ip'      => $this->input->ip_address(),
+        ));
+        $onlinePaymentId = (int) $this->db->insert_id();
+
+        return $this->_json($this->_startQrPhPayment(
+            $onlinePaymentId,
+            $monthlyPrice,
+            $customerName,
+            'BERPS SUBSCRIPTION',
+            site_url('Subscription')
+        ));
+    }
+
+    /**
+     * Creates the PayMongo QR Ph payment for an `online_payment` row and
+     * returns the JSON-ready result, including the QR image to display.
+     */
+    private function _startQrPhPayment($onlinePaymentId, $amount, $customerName, $descriptor, $returnUrl)
+    {
         // Step 1: Create Payment Intent
-        $intentPayload = array(
-            'amount' => $amountInCents,
+        $intent = $this->paymongo_client->create_payment_intent(array(
+            'amount' => (int) round($amount * 100),
             'currency' => 'PHP',
             'capture_type' => 'automatic',
             'payment_method_allowed' => ['qrph'],
-            'statement_descriptor' => substr('INV ' . ($invoice->InvoiceNo ?? $onlinePaymentId), 0, 50),
-        );
-
-        $intent = $this->paymongo_client->create_payment_intent($intentPayload);
+            'statement_descriptor' => substr($descriptor, 0, 50),
+        ));
         if (!$intent['ok']) {
-            $this->db->where('id', $onlinePaymentId)->update('online_payment', array(
-                'status' => 'failed',
-                'raw_create_response' => json_encode($intent),
-            ));
-            return $this->_json(array('ok' => false, 'error' => 'Payment intent failed: ' . ($intent['error'] ?? 'unknown')));
+            return $this->_failQrPhPayment($onlinePaymentId, $intent, 'Payment intent failed: ');
         }
-
-        $intentData = $intent['body']['data'] ?? array();
-        $intentId = trim((string) ($intentData['id'] ?? ''));
+        $intentId = trim((string) ($intent['body']['data']['id'] ?? ''));
 
         // Step 2: Create Payment Method (qrph)
-        $methodPayload = array(
+        $paymentMethod = $this->paymongo_client->create_payment_method(array(
             'type' => 'qrph',
             'billing' => array(
                 'email' => 'customer@example.com', // Required by PayMongo
-                'name' => $customerName !== '' ? $customerName : 'Customer',
+                'name' => $customerName,
             ),
-        );
-
-        $paymentMethod = $this->paymongo_client->create_payment_method($methodPayload);
+        ));
         if (!$paymentMethod['ok']) {
-            $this->db->where('id', $onlinePaymentId)->update('online_payment', array(
-                'status' => 'failed',
-                'raw_create_response' => json_encode($paymentMethod),
-            ));
-            return $this->_json(array('ok' => false, 'error' => 'Payment method failed: ' . ($paymentMethod['error'] ?? 'unknown')));
+            return $this->_failQrPhPayment($onlinePaymentId, $paymentMethod, 'Payment method failed: ');
         }
-
-        $methodData = $paymentMethod['body']['data'] ?? array();
-        $methodId = trim((string) ($methodData['id'] ?? ''));
+        $methodId = trim((string) ($paymentMethod['body']['data']['id'] ?? ''));
 
         // Step 3: Attach Payment Method to Intent
-        $returnUrl = base_url('PayMongo/return_page/' . $onlinePaymentId . '?result=success');
         $attach = $this->paymongo_client->attach_payment_intent($intentId, $methodId, $returnUrl);
         if (!$attach['ok']) {
-            $this->db->where('id', $onlinePaymentId)->update('online_payment', array(
-                'status' => 'failed',
-                'raw_create_response' => json_encode($attach),
-            ));
-            return $this->_json(array('ok' => false, 'error' => 'Attach failed: ' . ($attach['error'] ?? 'unknown')));
+            return $this->_failQrPhPayment($onlinePaymentId, $attach, 'Attach failed: ');
         }
 
         // Extract QR Ph image URL from next_action.code
-        $attachData = $attach['body']['data'] ?? array();
-        $attrs = $attachData['attributes'] ?? array();
-        $nextAction = $attrs['next_action'] ?? array();
-        $code = $nextAction['code'] ?? array();
-        $qrImageUrl = trim((string) ($code['image_url'] ?? ''));
-        $qrCodeId = trim((string) ($code['id'] ?? ''));
-
+        $qrImageUrl = trim((string) ($attach['body']['data']['attributes']['next_action']['code']['image_url'] ?? ''));
         if ($qrImageUrl === '') {
-            return $this->_json(array('ok' => false, 'error' => 'QR image not available from PayMongo.'));
+            return array('ok' => false, 'error' => 'QR image not available from PayMongo.');
         }
 
         // Save to database
@@ -214,16 +217,26 @@ class PayMongo extends CI_Controller
             'raw_create_response' => json_encode($attach),
         ));
 
-        return $this->_json(array(
+        return array(
             'ok'                 => true,
             'online_payment_id'  => $onlinePaymentId,
             'qr_code_url'        => $qrImageUrl,
-            'amount'             => $balance,
+            'amount'             => $amount,
             'currency'           => 'PHP',
             'status'             => 'pending',
             'provider_status'    => 'PENDING',
             'payment_method'     => 'qrph',
+        );
+    }
+
+    private function _failQrPhPayment($onlinePaymentId, array $response, $prefix)
+    {
+        $this->db->where('id', $onlinePaymentId)->update('online_payment', array(
+            'status' => 'failed',
+            'raw_create_response' => json_encode($response),
         ));
+
+        return array('ok' => false, 'error' => $prefix . ($response['error'] ?? 'unknown'));
     }
 
     /**
@@ -269,6 +282,11 @@ class PayMongo extends CI_Controller
             if ($refreshed) {
                 $row = $refreshed;
             }
+        }
+
+        // No-op unless a paid subscription payment was never applied.
+        if ($row->status === 'paid' && $row->purpose === 'subscription') {
+            $this->Subscription_model->apply_payment($row->id);
         }
 
         return $this->_json(array(
@@ -618,13 +636,19 @@ class PayMongo extends CI_Controller
 
     /**
      * Writes a `payments` row and resyncs the invoice totals so the paid
-     * online payment flows into the regular AR history.
+     * online payment flows into the regular AR history. Subscription payments
+     * have no invoice; they extend the workspace's access instead.
      */
     private function _recordLedgerPayment($onlinePaymentId)
     {
         $row = $this->db->where('id', (int) $onlinePaymentId)->get('online_payment')->row();
         if (!$row || $row->status !== 'paid') {
             log_message('info', 'PayMongo _recordLedgerPayment: skipped - row not found or not paid. ID=' . $onlinePaymentId);
+            return;
+        }
+
+        if ($row->purpose === 'subscription') {
+            $this->Subscription_model->apply_payment($row->id);
             return;
         }
 

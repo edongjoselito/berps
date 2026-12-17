@@ -5469,9 +5469,12 @@ class Page extends CI_Controller
       return;
     }
 
+    $this->load->model('Subscription_model');
+    $this->Subscription_model->sync_open_payments();
+
     $createdColumn = $this->db->field_exists('created_at', 'users') ? 'u.created_at' : 'u.dateCreated';
     $result['individuals'] = $this->db
-      ->select('u.user_id, u.username, u.email, u.fName, u.lName, u.acctStat, u.settingsID, ' . $createdColumn . ' AS signup_date, p.CompName AS workspace_name, p.package_id')
+      ->select('u.user_id, u.username, u.email, u.fName, u.lName, u.acctStat, u.settingsID, ' . $createdColumn . ' AS signup_date, p.CompName AS workspace_name, p.package_id, p.trial_ends_at, p.subscription_ends_at, p.subscription_price')
       ->from('users u')
       ->join('pos_settings p', 'p.settingsID = u.settingsID', 'left')
       ->where('u.account_type', 'individual')
@@ -5480,7 +5483,95 @@ class Page extends CI_Controller
       ->get()
       ->result();
 
+    foreach ($result['individuals'] as $individual) {
+      $individual->access = $this->Subscription_model->build_state($individual->trial_ends_at, $individual->subscription_ends_at);
+    }
+    $result['subscriptionSettings'] = $this->Subscription_model->get_settings();
+    $result['subscriptionPayments'] = $this->Subscription_model->get_paid_payments();
+
     $this->load->view('super_admin_individuals', $result);
+  }
+
+  function saveSubscriptionSettings()
+  {
+    header('Content-Type: application/json');
+
+    if (!$this->_is_system_admin_user()) {
+      echo json_encode(array('success' => false, 'message' => 'Access Denied'));
+      return;
+    }
+
+    $this->load->model('Subscription_model');
+    $maxTrialDays = Subscription_model::MAX_TRIAL_DAYS;
+    $trialDays = trim((string) $this->input->post('trial_days'));
+    $monthlyPrice = str_replace(',', '', trim((string) $this->input->post('monthly_price')));
+
+    if (!ctype_digit($trialDays) || (int) $trialDays < 1 || (int) $trialDays > $maxTrialDays) {
+      echo json_encode(array('success' => false, 'message' => 'Free trial must be between 1 and ' . $maxTrialDays . ' days'));
+      return;
+    }
+
+    if (!is_numeric($monthlyPrice) || (float) $monthlyPrice < 0 || (float) $monthlyPrice > 1000000) {
+      echo json_encode(array('success' => false, 'message' => 'Enter a valid monthly price'));
+      return;
+    }
+
+    $saved = $this->Subscription_model->save_settings((int) $trialDays, (float) $monthlyPrice);
+    echo json_encode(array(
+      'success' => $saved,
+      'message' => $saved ? 'Trial and subscription settings saved' : 'Failed to save settings',
+    ));
+  }
+
+  function saveIndividualAccess()
+  {
+    header('Content-Type: application/json');
+
+    if (!$this->_is_system_admin_user()) {
+      echo json_encode(array('success' => false, 'message' => 'Access Denied'));
+      return;
+    }
+
+    $workspace = $this->db
+      ->select('settingsID')
+      ->where('settingsID', (int) $this->input->post('settingsID'))
+      ->where('account_type', 'individual')
+      ->get('pos_settings')
+      ->row();
+    if (!$workspace) {
+      echo json_encode(array('success' => false, 'message' => 'Individual workspace not found'));
+      return;
+    }
+
+    // Access lasts through the end of the chosen day; blank removes the date.
+    $dates = array();
+    foreach (array('trial_ends_on', 'subscription_ends_on') as $field) {
+      $value = trim((string) $this->input->post($field));
+      $parsed = DateTime::createFromFormat('!Y-m-d', $value);
+      if ($value !== '' && (!$parsed || $parsed->format('Y-m-d') !== $value)) {
+        echo json_encode(array('success' => false, 'message' => 'Enter a valid date'));
+        return;
+      }
+      $dates[$field] = $value !== '' ? $value . ' 23:59:59' : null;
+    }
+
+    $price = str_replace(',', '', trim((string) $this->input->post('subscription_price')));
+    if ($price !== '' && (!is_numeric($price) || (float) $price < 1 || (float) $price > 1000000)) {
+      echo json_encode(array('success' => false, 'message' => 'Price must be at least 1, or empty to use the default price'));
+      return;
+    }
+
+    $this->load->model('Subscription_model');
+    $saved = $this->Subscription_model->set_account_terms(
+      (int) $workspace->settingsID,
+      $dates['trial_ends_on'],
+      $dates['subscription_ends_on'],
+      $price !== '' ? round((float) $price, 2) : null
+    );
+    echo json_encode(array(
+      'success' => $saved,
+      'message' => $saved ? 'Account updated' : 'Failed to update the account',
+    ));
   }
 
   function updateIndividualStatus()
@@ -5518,6 +5609,11 @@ class Page extends CI_Controller
       ->where('account_type', 'individual')
       ->where('position', 'Admin')
       ->update('users', array('acctStat' => $statusMap[$status]));
+
+    if ($updated && $status === 'active' && strtolower(trim((string) $individual->acctStat)) === 'pending') {
+      $this->load->model('Subscription_model');
+      $this->Subscription_model->start_trial_on_activation($individual->settingsID);
+    }
 
     echo json_encode(array(
       'success' => (bool) $updated,
